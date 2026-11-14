@@ -1,0 +1,30 @@
+[16:42:10] frozen/ OK, freeze value 6f62de7df8314f39b1a52ef7e467833e049df7ea56bf95092366d855d07eb6dd
+[16:42:37] READY after 23.7 s
+[16:46:45] 25/500 images (13 match)
+[16:50:36] 50/500 images (31 match)
+[16:53:35] 75/500 images (52 match)
+[16:57:38] 100/500 images (67 match)
+[17:01:28] 125/500 images (82 match)
+[17:05:26] 150/500 images (97 match)
+[17:09:01] 175/500 images (114 match)
+[17:12:47] 200/500 images (129 match)
+[17:16:46] 225/500 images (144 match)
+[17:20:34] 250/500 images (161 match)
+[17:24:14] 275/500 images (177 match)
+[17:27:26] 300/500 images (197 match)
+[17:31:01] 325/500 images (214 match)
+[17:35:09] 350/500 images (226 match)
+[17:38:37] 375/500 images (245 match)
+[17:42:36] 400/500 images (260 match)
+[17:46:49] 425/500 images (272 match)
+[17:50:26] 450/500 images (289 match)
+[17:54:33] 475/500 images (301 match)
+[17:58:06] 500/500 images (319 match)
+[17:58:08] 319/500 match | latency 4524.672 s (max 15.328 s/image) | restarts 0 | late 0
+VALID
+altitude         n   avail  points  pts/ans  median_m    p90_m
+0-300 m        410   56.1%    2258     9.82       3.7      5.9
+300-1000 m      90   98.9%     886     9.96       3.4      6.2
+ALL            500   63.8%    3144     9.86       3.6      5.9
+accuracy 0.6288 (95% CI 0.5856..0.6724) | final score 37.73 / 60
+[17:58:09] run folder: D:\projects\InterIIT-15-Ideaforge\runs\iit_6621_midterm_native

@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Team IIT_6621 automatic map preprocessing (interface/SPEC.md section 4). No arguments.
+
+Reads the satellite GeoTIFFs in /data/map and writes to /data/preprocess:
+  mosaic_1m.tif (+ .json)           all scenes reprojected into one UTM grid, 1 m/px, 8-bit
+  mosaic_1m_cfog_2m_9.{json,npy}    CFOG descriptors of the map at 2 m/px (coarse search)
+  mosaic_0.5m.tif (+ .json)         same grid at 0.5 m/px (satwarp rendering)
+  mosaic_1m_swin_*.npz/.desc.npy    Swin-Tiny descriptors of map windows (satwarp candidates)
+  mosaic_1m_tiles_800_400.npy       valid fraction of every 800 m LightGlue tile
+  preprocess.log
+Fully automatic and deterministic; uses only the map, code/ and models/.
+"""
+import logging
+import os
+import sys
+import time
+from pathlib import Path
+
+CODE = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("GEOLOC_DATA_ROOT", "/data"))
+MAP = Path(os.environ.get("GEOLOC_MAP", DATA / "map"))
+MODELS = Path(os.environ.get("GEOLOC_MODELS", DATA / "models"))
+OUT = Path(os.environ.get("GEOLOC_PREPROCESS", DATA / "preprocess"))
+
+sys.path.insert(0, str(CODE / "app"))
+os.environ["TORCH_HOME"] = str(MODELS / "torch_cache")
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s",
+                        handlers=[logging.FileHandler(OUT / "preprocess.log"), logging.StreamHandler(sys.stderr)])
+    log = logging.getLogger("preprocess")
+    t0 = time.time()
+    import torch
+    os.environ["GEOLOC_FFT_BACKEND"] = "torch" if torch.cuda.is_available() else "auto"
+    from runtime_config import build_config
+    cfg = build_config(CODE / "app" / "config.yaml", MODELS, OUT, OUT / "runtime_config.yaml")
+    log.info("map=%s models=%s out=%s cuda=%s", MAP, MODELS, OUT, torch.cuda.is_available())
+
+    # 1. mosaics (1 m, 0.5 m), 2 m CFOG cache, Swin-Tiny window index
+    from scripts.geolocate import prepare
+    prepare(MAP, OUT, cfg)
+    # 2. per-tile valid fractions and memory-mapped Swin descriptors are written on first
+    #    load; build the localiser once here so that /data/preprocess is complete (serve is read-only)
+    from src.pipeline import OnlinePipeline
+    OnlinePipeline(cfg)
+    (OUT / "runtime_config.yaml").unlink(missing_ok=True)
+    import gc
+    gc.collect()
+    for tmp in OUT.glob("*.accum.f32"):     # mosaic accumulators (already removed on Linux)
+        try:
+            tmp.unlink()
+        except OSError as e:
+            log.warning("could not remove %s: %r", tmp, e)
+    log.info("preprocessing done in %.1f s", time.time() - t0)
+
+
+if __name__ == "__main__":
+    main()

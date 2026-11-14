@@ -1,0 +1,102 @@
+{
+ "mode": "native (no container): frozen code/models/preprocess run on the host",
+ "submission": {
+  "base_chain_id": "sha256:9e762e22b018abc8541ed2e26e91efc19c584881a49566173be416a4ab080ae9",
+  "created": "2026-11-10T15:39:07+0530",
+  "image_digest": "sha256:355cf551df2036c334524b475bb5ded0e01885e198a7ef6d130dcc7488be839c",
+  "image_tag": "iit_6621:midterm",
+  "preprocess_hardware": "x86-64 laptop: AMD Ryzen 5 5600H, NVIDIA RTX 3050 Laptop GPU 4 GB, 7.3 GB RAM, Windows 11; code/preprocess run natively (Python 3.11, torch 2.6.0+cu124), same code as frozen",
+  "public_datasets": "none",
+  "solution_sha256": "f35048fc0bfcf9d954beed894dca26659832be9292da92a10b3531a4b35e13f2",
+  "storage_bytes": {
+   "code": 283790,
+   "image_above_base": 1551644160,
+   "models": 214532376,
+   "preprocess": 4631275693,
+   "total": 6397736019
+  },
+  "team": "IIT_6621",
+  "freeze_value": "6f62de7df8314f39b1a52ef7e467833e049df7ea56bf95092366d855d07eb6dd"
+ },
+ "host": {
+  "os": "Windows-10-10.0.26300-SP0",
+  "cpu": "AMD64 Family 25 Model 80 Stepping 0, AuthenticAMD",
+  "cpus_logical": 12,
+  "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU, 4096 MiB, 592.82",
+  "python": "3.11.18"
+ },
+ "timeout_s": 30.0,
+ "hard_timeout_s": 60.0,
+ "shuffle": 0,
+ "limit": null,
+ "images": 500,
+ "answered_match": 319,
+ "latency_total_s": 4524.672,
+ "latency_max_s": 15.328,
+ "startups_s": [
+  23.7
+ ],
+ "restarts": 0,
+ "late": 0,
+ "timeouts": 0,
+ "crashes": 0,
+ "malformed": 0,
+ "storage_bytes": {
+  "code": 283790,
+  "models": 214532376,
+  "preprocess": 4631275693
+ },
+ "profile": {
+  "power_sensor": null,
+  "memory": "used RAM of the whole host (GPU VRAM is separate on a PC and not included)",
+  "idle_mem_mib": 6438,
+  "idle_power_w": null,
+  "startups": [
+   {
+    "mem_peak_mib": 7245,
+    "power_mean_w": null,
+    "power_peak_w": null,
+    "energy_j": null
+   }
+  ],
+  "mem_peak_mib": 7245,
+  "energy_total_j": null
+ },
+ "valid": true,
+ "score": {
+  "images": 500,
+  "total_points": 3144,
+  "accuracy": 0.6288,
+  "accuracy_ci95": [
+   0.5856,
+   0.6724
+  ],
+  "final_score_60": 37.728,
+  "overall": {
+   "images": 500,
+   "availability": 0.638,
+   "points": 3144,
+   "points_per_answer": 9.855799373040753,
+   "median_error_m": 3.6145748939998126,
+   "p90_error_m": 5.923087923791918
+  },
+  "by_altitude": {
+   "0-300 m": {
+    "images": 410,
+    "availability": 0.5609756097560976,
+    "points": 2258,
+    "points_per_answer": 9.817391304347826,
+    "median_error_m": 3.6848285970987242,
+    "p90_error_m": 5.857393137583092
+   },
+   "300-1000 m": {
+    "images": 90,
+    "availability": 0.9888888888888889,
+    "points": 886,
+    "points_per_answer": 9.955056179775282,
+    "median_error_m": 3.4095530662550946,
+    "p90_error_m": 6.150879152490765
+   }
+  }
+ }
+}

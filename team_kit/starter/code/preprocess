@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Optional preprocessing template (interface/SPEC.md).
+
+The preprocessing runs one time for each map, after the map release. It
+runs on a machine that you choose, with no arguments and no manual steps.
+It has these folders:
+    /data/map         read-only: the released map
+    /data/code        read-only: this folder (frozen with your submission)
+    /data/models      read-only: your weights (frozen with your submission)
+    /data/preprocess  writable: put all the data that serve needs here, in any format
+
+During serve, /data/preprocess is read-only. tools/freeze.py freezes
+the output with code/ and models/. The organizers can run this file again
+from the frozen code and compare the output. If you do not need
+preprocessing, delete this file. This template only makes a list of the
+map files.
+"""
+import json
+import os
+import time
+
+MAP = "/data/map"
+OUT = "/data/preprocess"
+
+
+def main():
+    t0 = time.time()
+    files = {}
+    for dirpath, _, names in os.walk(MAP):
+        for n in names:
+            p = os.path.join(dirpath, n)
+            files[os.path.relpath(p, MAP)] = os.path.getsize(p)
+    with open(os.path.join(OUT, "map_files.json"), "w") as f:
+        json.dump(files, f, indent=1)
+    with open(os.path.join(OUT, "preprocess.log"), "a") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} listed {len(files)} map files in {time.time() - t0:.1f} s\n")
+
+
+if __name__ == "__main__":
+    main()

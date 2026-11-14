@@ -1,0 +1,6 @@
+# Extra dependencies for your solution. The starter Dockerfile already
+# installs torch, torchvision, numpy and OpenCV. Their versions are frozen
+# (PIP_CONSTRAINT). Thus, if a package needs a different torch or numpy,
+# the build fails and the installed versions do not change.
+# Pin exact versions and use packages with arm64 wheels. Example:
+# kornia==0.8.2

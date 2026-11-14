@@ -1,0 +1,345 @@
+"""
+Coarse-to-fine thermal -> satellite localiser.
+
+Search space: the true position is within ``search_radius_m`` (5 km) of the
+supplied approximate fix.  We therefore correlate the orthorectified thermal
+frame against the *entire* disc (no learned retrieval step that could drop
+the correct tile), at a coarse resolution (~2 m/px), keep the top-N distinct
+peaks, and re-score each at fine resolution with small yaw / altitude-scale
+perturbations (IMU heading and barometric altitude are not perfect).
+
+The returned position is the UAV *nadir* (the ground truth is the UAV GPS
+position), obtained by tracking where the nadir point lands in the
+orthorectified template -- not the image centre.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import time
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from src.geoloc.features import cfog
+from src.geoloc.geometry import CameraFrame, nadir_ray_ok, orthorectify, to_uint8_robust, undistort
+from src.geoloc.matcher import MapSpectrum, correlate, fast_shape, find_peaks, release, robust_z, subpixel_peak
+from src.geoloc.refmap import ReferenceMap
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class LocalizerConfig:
+    search_radius_m: float = 5000.0
+    search_margin_m: float = 150.0
+    # coarse stage
+    coarse_template_px: float = 280.0      # template width cap (px); res grows only for high altitude
+    coarse_min_res: float = 2.0
+    coarse_max_res: float = 40.0
+    coarse_yaw_offsets: Sequence[float] = (0.0,)
+    coarse_alt_scales: Sequence[float] = (1.0,)
+    n_coarse_peaks: int = 60
+    coarse_n_orient: int = 9
+    coarse_snap_to_cache: bool = False     # hybrid enables it (see coarse_search)
+    # fine stage
+    fine_min_res: float = 1.0
+    fine_gsd_factor: float = 1.0           # fine res = max(fine_min_res, factor * GSD)
+    fine_search_m: float = 12.0            # +- search around each coarse peak (>= 2.5 coarse px)
+    n_refine: int = 6                      # top verified peaks that get the full yaw x scale refinement
+    refine_search_m: float = 6.0
+    time_budget_s: float = 22.0            # stop verifying more peaks after this (30 s hard limit)
+    fine_yaw_offsets: Sequence[float] = (-4.0, -2.0, 0.0, 2.0, 4.0)
+    fine_alt_scales: Sequence[float] = (0.94, 1.0, 1.06)
+    n_orient: int = 9
+    max_fft_px: int = 3072                 # tile the coarse search so each FFT is <= this size (bounds RAM)
+    # camera calibration (systematic boresight / scale bias, see scripts/calibrate_camera.py)
+    yaw_bias_deg: float = 0.0
+    pitch_bias_deg: float = 0.0
+    roll_bias_deg: float = 0.0
+    alt_scale: float = 1.0
+    # decision
+    min_confidence: float = 0.5
+    max_valid_alt_m: float = 5000.0
+    max_tilt_deg: float = 35.0
+
+
+@dataclass
+class LocalizationResult:
+    status: str
+    lat: float = float("nan")
+    lon: float = float("nan")
+    confidence: float = 0.0
+    diag: Dict[str, Any] = field(default_factory=dict)
+
+
+class DenseLocalizer:
+    def __init__(self, refmap: ReferenceMap | str, cfg: Optional[LocalizerConfig] = None,
+                 confidence_fn=None) -> None:
+        self.map = ReferenceMap(refmap) if isinstance(refmap, str) else refmap
+        self.cfg = cfg or LocalizerConfig()
+        self.confidence_fn = confidence_fn or default_confidence
+
+    # ------------------------------------------------------------------
+    def _templates(self, img, cam, res, gamma, yaw_offsets, alt_scales, n_orient):
+        out = []
+        for yo in yaw_offsets:
+            for asc in alt_scales:
+                ortho, mask, nadir = orthorectify(img, cam, res, yaw_offset_deg=yo, alt_scale=asc,
+                                                  rot_extra_deg=gamma,
+                                                  max_extent_m=8.0 * max(cam.alt, 100.0))
+                f, v = cfog(ortho, mask, n_orient=n_orient)
+                if v.sum() < 50:
+                    continue
+                out.append(dict(yaw_off=yo, alt_scale=asc, feat=f, valid=v, nadir=nadir))
+        return out
+
+    def _search(self, temps, res, cx, cy, radius, n_peaks, n_orient):
+        """
+        Correlate every template hypothesis against the map window that lets
+        the nadir point move anywhere within ``radius`` of (cx, cy).
+        Returns (peaks sorted by score, info).
+        """
+        if not temps:
+            return [], {}
+        # window must contain the template for any nadir within radius
+        ext = 0.0
+        for t in temps:
+            h, w = t["feat"].shape[1:]
+            nx, ny = t["nadir"]
+            ext = max(ext, nx * res, (w - nx) * res, ny * res, (h - ny) * res)
+        # Split the disc of nadir positions into square tiles so that the FFT
+        # size (and peak RAM) is bounded: each tile reads the map window that
+        # contains every template placement whose nadir lies inside the tile.
+        span = 2 * radius
+        max_tile_m = self.cfg.max_fft_px * res - 2 * (ext + 2 * res)
+        n_t = 1 if max_tile_m >= span else int(math.ceil(span / max(max_tile_m, 50 * res)))
+        tile = span / n_t
+        peaks = []
+        z_samples: List[np.ndarray] = []
+        any_valid = False
+        for ti in range(n_t):
+            for tj in range(n_t):
+                tcx = cx - radius + (tj + 0.5) * tile
+                tcy = cy + radius - (ti + 0.5) * tile
+                # skip tiles entirely outside the disc
+                dx = max(abs(tcx - cx) - tile / 2, 0.0)
+                dy = max(abs(tcy - cy) - tile / 2, 0.0)
+                if dx * dx + dy * dy > radius * radius:
+                    continue
+                half = tile / 2 + ext + 2 * res
+                if self.map.has_features(res, n_orient):
+                    mfeat, mv, (xl, yt) = self.map.read_features(tcx, tcy, half, half, res, n_orient)
+                else:
+                    mimg, mvalid, (xl, yt) = self.map.read(tcx, tcy, half, half, res)
+                    mfeat, mv = (cfog(mimg, mvalid.astype(np.uint8), n_orient=n_orient, erode_px=1)
+                                 if mvalid.mean() >= 0.02 else (None, mvalid))
+                    del mimg
+                if mfeat is None or mv.mean() < 0.02:
+                    continue
+                any_valid = True
+                ms = MapSpectrum(mfeat, mv, fast_shape(mfeat.shape[1], mfeat.shape[2]))
+                del mfeat, mv  # only the spectrum is needed from here on
+                for hi, t in enumerate(temps):
+                    f, v, (nx, ny) = t["feat"], t["valid"], t["nadir"]
+                    if f.shape[1] >= ms.H or f.shape[2] >= ms.W:
+                        continue
+                    sc = correlate(ms, f, v).score
+                    Hs, Ws = sc.shape
+                    cols = xl + (np.arange(Ws) + nx + 0.5) * res
+                    rows = yt - (np.arange(Hs) + ny + 0.5) * res
+                    inside = ((np.abs(cols - tcx) <= tile / 2)[None, :] & (np.abs(rows - tcy) <= tile / 2)[:, None])
+                    allowed = inside & (((cols[None, :] - cx) ** 2 + (rows[:, None] - cy) ** 2) <= radius ** 2)
+                    sc = np.where(allowed, sc, -np.inf).astype(np.float32)
+                    excl = max(2, int(round(0.25 * min(f.shape[1:]))))
+                    for r, c, s in find_peaks(sc, n_peaks, excl):
+                        rr, cc = subpixel_peak(sc, r, c)
+                        peaks.append(dict(x=xl + (cc + nx + 0.5) * res, y=yt - (rr + ny + 0.5) * res,
+                                          score=s, yaw_off=t["yaw_off"], alt_scale=t["alt_scale"], res=res))
+                    if hi == 0:
+                        fin = sc[np.isfinite(sc)]
+                        if fin.size:
+                            z_samples.append(fin[:: max(1, fin.size // 50000)])
+                    del sc, allowed, inside
+                del ms
+        if not any_valid:
+            return [], {"reason": "outside_map"}
+        peaks.sort(key=lambda d: -d["score"])
+        # NMS across hypotheses (same location found under several yaw/scale)
+        sep = max(4 * res, 0.25 * ext)
+        kept: List[Dict[str, Any]] = []
+        for p in peaks:
+            if all(math.hypot(p["x"] - q["x"], p["y"] - q["y"]) > sep for q in kept):
+                kept.append(p)
+            if len(kept) >= n_peaks:
+                break
+        info: Dict[str, Any] = {}
+        if kept and z_samples:
+            info["z"] = robust_z(np.concatenate(z_samples), kept[0]["score"])
+        return kept, info
+
+    # ------------------------------------------------------------------
+    def localize(self, raw_img: np.ndarray, meta: Dict[str, Any]) -> LocalizationResult:
+        t0 = time.perf_counter()
+        cfg = self.cfg
+        cam = CameraFrame.from_metadata(meta)
+        cam.yaw += cfg.yaw_bias_deg
+        cam.pitch += cfg.pitch_bias_deg
+        cam.roll += cfg.roll_bias_deg
+        cam.alt *= cfg.alt_scale
+        if not (cam.alt > 5.0) or cam.alt > cfg.max_valid_alt_m:
+            return LocalizationResult("no_match", diag={"reason": "bad_alt"})
+        if _tilt_deg(cam) > cfg.max_tilt_deg or not nadir_ray_ok(cam):
+            return LocalizationResult("no_match", diag={"reason": "attitude"})
+        lat0, lon0 = float(meta["lat"]), float(meta["lon"])
+        x0, y0 = self.map.lonlat_to_xy(lon0, lat0)
+        gamma = self.map.grid_convergence_deg(lon0, lat0)
+
+        img = undistort(to_uint8_robust(raw_img).astype(np.float32), cam)
+        coarse, cres, cinfo = self.coarse_search(img, cam, x0, y0, gamma)
+        diag: Dict[str, Any] = dict(coarse_res=cres, t_coarse=time.perf_counter() - t0)
+        if not coarse:
+            return LocalizationResult("no_match", diag={**diag, "reason": cinfo.get("reason", "no_coarse")})
+        return self.refine(img, cam, gamma, coarse, cres, cinfo.get("z", 0.0), t0, diag)
+
+    def coarse_search(self, img, cam, x0, y0, gamma):
+        """Coarse stage over the whole search disc -> (peaks, coarse_res, info)."""
+        cfg = self.cfg
+        footprint = 2.0 * cam.cx * cam.alt / cam.fx
+        cres = float(np.clip(footprint / cfg.coarse_template_px, cfg.coarse_min_res, cfg.coarse_max_res))
+        # Snap to the pre-computed descriptor resolution when close (template <= 25 % larger):
+        # otherwise the whole disc's descriptors are recomputed per image (~350 m: 2.1 m/px).
+        if (cfg.coarse_snap_to_cache and cres != cfg.coarse_min_res and cres <= 1.25 * cfg.coarse_min_res
+                and self.map.has_features(cfg.coarse_min_res, cfg.coarse_n_orient)):
+            cres = cfg.coarse_min_res
+        radius = cfg.search_radius_m + cfg.search_margin_m
+        temps = self._templates(img, cam, cres, gamma, cfg.coarse_yaw_offsets, cfg.coarse_alt_scales,
+                                cfg.coarse_n_orient)
+        coarse, cinfo = self._search(temps, cres, x0, y0, radius, cfg.n_coarse_peaks, cfg.coarse_n_orient)
+        release()        # the coarse FFT working set (~1 GB on GPU) is not needed after this
+        return coarse, cres, cinfo
+
+    def refine(self, img, cam, gamma, coarse, cres, coarse_z, t0, diag=None) -> LocalizationResult:
+        """Fine stage (verify every coarse peak, refine the best few) + confidence gate.
+        ``t0`` is the image's start time: the verification loop stops at ``time_budget_s``."""
+        cfg = self.cfg
+        diag = dict(diag or {})
+        diag["coarse"] = coarse
+        diag["coarse_z"] = coarse_z
+        diag.setdefault("coarse_res", cres)
+
+        # ---- fine: re-score each coarse peak ---------------------------
+        fres = max(cfg.fine_min_res, cfg.fine_gsd_factor * cam.gsd)
+        frad = max(cfg.fine_search_m, 2.5 * cres)
+        # tier 1: cheap verification of every coarse peak with the nominal (calibrated) hypothesis
+        verify_temps = self._templates(img, cam, fres, gamma, [0.0], [1.0], cfg.n_orient)
+        verified = []
+        for i, p in enumerate(coarse):
+            vp, _ = self._search(verify_temps, fres, p["x"], p["y"], frad, 1, cfg.n_orient)
+            if vp:
+                v = dict(vp[0])
+                v.update(coarse_rank=i, coarse_score=p["score"])
+                verified.append(v)
+            if time.perf_counter() - t0 > cfg.time_budget_s:
+                diag["budget_hit"] = True
+                break
+        if not verified:
+            return LocalizationResult("no_match", diag={**diag, "reason": "no_fine"})
+        verified.sort(key=lambda d: -d["score"])
+        diag["verified"] = verified
+        # tier 2: full yaw x scale refinement of the best few
+        fine_temps = self._templates(img, cam, fres, gamma, cfg.fine_yaw_offsets, cfg.fine_alt_scales,
+                                     cfg.n_orient)
+        fines = []
+        for v in verified[: cfg.n_refine]:
+            fp, _ = self._search(fine_temps, fres, v["x"], v["y"], cfg.refine_search_m, 1, cfg.n_orient)
+            if fp:
+                b = dict(fp[0])
+                p = coarse[v["coarse_rank"]]
+                b.update(coarse_rank=v["coarse_rank"], coarse_score=p["score"], verify_score=v["score"],
+                         coarse_shift_m=math.hypot(b["x"] - p["x"], b["y"] - p["y"]))
+                fines.append(b)
+        if not fines:
+            return LocalizationResult("no_match", diag={**diag, "reason": "no_refine"})
+        fines.sort(key=lambda d: -d["score"])
+        best = fines[0]
+        diag.update(fine=fines, fine_res=fres, t_total=time.perf_counter() - t0)
+        lon, lat = self.map.xy_to_lonlat(best["x"], best["y"])
+        diag["features"] = confidence_features(best, fines, coarse, diag, cam)
+        conf = float(self.confidence_fn(diag["features"]))
+        status = "match" if conf >= cfg.min_confidence else "no_match"
+        return LocalizationResult(status, lat, lon, conf, diag)
+
+
+def confidence_features(best, fines, coarse, diag, cam) -> Dict[str, float]:
+    """Scalar features describing how distinctive / consistent the match is."""
+    c1 = coarse[0]["score"]
+    c2 = coarse[1]["score"] if len(coarse) > 1 else 0.0
+    sep = 3 * diag.get("coarse_res", 2.0) + 5
+    others = [f["score"] for f in fines[1:] if math.hypot(f["x"] - best["x"], f["y"] - best["y"]) > sep]
+    f2 = max(others) if others else 0.0
+    ver = diag.get("verified", [])
+    v1 = ver[0]["score"] if ver else best["score"]
+    vo = [v["score"] for v in ver[1:] if math.hypot(v["x"] - best["x"], v["y"] - best["y"]) > sep]
+    v2 = max(vo) if vo else 1e-3
+    return {
+        "coarse_s1": c1,
+        "coarse_margin": c1 - c2,
+        "coarse_ratio": c1 / max(c2, 1e-3),
+        "coarse_z": float(diag.get("coarse_z", 0.0)),
+        "fine_s1": best["score"],
+        "fine_margin": best["score"] - f2,
+        "fine_ratio": best["score"] / max(f2, 1e-3),
+        "verify_s1": v1,
+        "verify_margin": v1 - v2,
+        "verify_ratio": v1 / max(v2, 1e-3),
+        "n_verified": float(len(ver)),
+        "best_coarse_rank": float(best.get("coarse_rank", 0)),
+        "best_coarse_score": float(best.get("coarse_score", c1)),
+        "coarse_shift_m": float(best.get("coarse_shift_m", 0.0)),
+        "abs_yaw_off": abs(float(best.get("yaw_off", 0.0))),
+        "abs_log_scale": abs(math.log(float(best.get("alt_scale", 1.0)))),
+        "log_alt": math.log(max(cam.alt, 1.0)),
+        "tilt_deg": _tilt_deg(cam),
+    }
+
+
+def _tilt_deg(cam: CameraFrame) -> float:
+    c = math.cos(math.radians(cam.pitch)) * math.cos(math.radians(cam.roll))
+    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
+
+
+def default_confidence(f: Dict[str, float]) -> float:
+    """Heuristic logistic confidence (used until a calibrated model exists)."""
+    x = 8.0 * (f["fine_ratio"] - 1.0) + 4.0 * (f["coarse_ratio"] - 1.0) - 1.5
+    return 1.0 / (1.0 + math.exp(-x))
+
+
+def load_confidence_model(path: Optional[str]):
+    """
+    Load a calibrated logistic model ``{"features": [...], "coef": [...],
+    "intercept": b, "mean": [...], "std": [...]}`` written by
+    ``scripts/calibrate_confidence.py``.  Falls back to the heuristic.
+    """
+    import json
+    from pathlib import Path
+
+    if not path or not Path(path).exists():
+        if path:
+            logger.warning("Confidence model %s not found; using heuristic.", path)
+        return default_confidence
+    m = json.loads(Path(path).read_text())
+    names = m["features"]
+    coef = np.asarray(m["coef"], float)
+    mean = np.asarray(m["mean"], float)
+    std = np.asarray(m["std"], float)
+    b = float(m["intercept"])
+
+    def fn(f: Dict[str, float]) -> float:
+        x = np.array([f.get(n, 0.0) for n in names], float)
+        z = float(((x - mean) / std) @ coef + b)
+        return 1.0 / (1.0 + math.exp(-max(-50.0, min(50.0, z))))
+
+    return fn

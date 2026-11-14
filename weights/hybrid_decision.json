@@ -1,0 +1,49 @@
+{
+  "cfg": {
+    "sw": "satwarp",
+    "split": 200,
+    "low": [
+      "satwarp",
+      "lg",
+      "v2"
+    ],
+    "high": [
+      "lg",
+      "v2"
+    ],
+    "agree": true
+  },
+  "gate": null,
+  "gate_kind": "rule",
+  "fitted_on": "dump\\hyb_A.csv",
+  "setA": {
+    "cfg": {
+      "sw": "satwarp",
+      "split": 250,
+      "low": [
+        "satwarp",
+        "lg",
+        "v2"
+      ],
+      "high": [
+        "lg",
+        "v2"
+      ],
+      "agree": true
+    },
+    "gate": "rule",
+    "over": 0,
+    "points": 1648,
+    "score": 39.55,
+    "answered": 166,
+    "le1s": 163,
+    "wrong": 0
+  },
+  "frozen_note": "split 200 (pre-registered default, on the Set A plateau: 39.46 vs best 39.55); matches configs/pipeline_config.yaml",
+  "setA_frozen": {
+    "score": 39.46,
+    "points": 1644,
+    "answered": 166,
+    "wrong": 0
+  }
+}

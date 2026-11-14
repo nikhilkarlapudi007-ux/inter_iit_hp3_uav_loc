@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Team IIT_6621 entry point (interface/SPEC.md, serve protocol).
+
+    /data/code/run serve
+
+Start-up (not timed): load the hybrid localiser (dense CFOG/FFT coarse search,
+satwarp, SuperPoint + MINIMA-LightGlue, v2 refinement) with its models from
+/data/models and the map artefacts from /data/preprocess, warm the GPU once on
+the map (no test data), then print READY.
+
+Per image: one metadata row on stdin -> one RESULT line on stdout, within the
+internal 25 s budget (hard guard at 28.5 s). Every image is answered on its own:
+no state from earlier images is used, and the random seeds are reset per image.
+Logs go to stderr. Only /tmp is written.
+"""
+import csv
+import math
+import os
+import signal
+import sys
+import time
+from pathlib import Path
+
+CODE = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("GEOLOC_DATA_ROOT", "/data"))
+MODELS = Path(os.environ.get("GEOLOC_MODELS", DATA / "models"))
+PREPROCESS = Path(os.environ.get("GEOLOC_PREPROCESS", DATA / "preprocess"))
+IMAGES = Path(os.environ.get("GEOLOC_IMAGES", DATA / "dataset" / "images"))
+TMP = Path(os.environ.get("GEOLOC_TMP", "/tmp"))
+HARD_LIMIT_S = 28.5
+
+sys.path.insert(0, str(CODE / "app"))
+os.environ["TORCH_HOME"] = str(MODELS / "torch_cache")      # SuperPoint / LightGlue files (offline)
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+class _Timeout(Exception):
+    pass
+
+
+def _alarm(signum, frame):
+    raise _Timeout()
+
+
+def load():
+    import torch
+    # GPU FFT for the coarse search when CUDA is present (Jetson); scipy otherwise.
+    os.environ["GEOLOC_FFT_BACKEND"] = "torch" if torch.cuda.is_available() else "auto"
+    from runtime_config import build_config
+    cfg_path = build_config(CODE / "app" / "config.yaml", MODELS, PREPROCESS, TMP / "iit6621_runtime.yaml")
+    from src.pipeline import OnlinePipeline
+    t0 = time.time()
+    pipe = OnlinePipeline(cfg_path)
+    log(f"pipeline loaded in {time.time() - t0:.1f} s (cuda={torch.cuda.is_available()})")
+    if torch.cuda.is_available():      # GPU initialisation only; pointless (and slow) on a CPU-only host
+        _warm_up(pipe)
+    return pipe
+
+
+def _warm_up(pipe):
+    """One synthetic frame at the map centre: CUDA context, cuFFT plans and LightGlue kernels are
+    built before READY (uses only the map, never test data)."""
+    try:
+        import numpy as np
+        import cv2
+        loc = pipe._impl.localizer
+        ds = loc.map.ds
+        cx, cy = ds.transform.c + ds.width / 2 * ds.transform.a, ds.transform.f + ds.height / 2 * ds.transform.e
+        lon, lat = loc.map.xy_to_lonlat(cx, cy)
+        p = TMP / "iit6621_warmup.png"
+        rng = np.random.default_rng(0)
+        cv2.imwrite(str(p), (rng.random((256, 320)) * 4000 + 20000).astype(np.uint16))
+        meta = dict(filename=p.name, lat=lat, lon=lon, alt=150.0, yaw=0.0, pitch=0.0, roll=0.0,
+                    cam_fx=200.0, cam_fy=200.0, cam_cx=160.0, cam_cy=128.0)
+        t0 = time.time()
+        pipe.run(p, meta)
+        log(f"warm-up done in {time.time() - t0:.1f} s")
+    except Exception as e:      # warm-up is optional
+        log(f"warm-up skipped: {e!r}")
+
+
+def _num(v):
+    try:
+        x = float(v)
+        return x if math.isfinite(x) else float("nan")
+    except (TypeError, ValueError):
+        return v
+
+
+def localize_one(pipe, image_path, row):
+    import numpy as np
+    import cv2
+    import torch
+    meta = {k: (v if k == "filename" else _num(v)) for k, v in row.items()}
+    meta["lat"], meta["lon"] = meta.get("lat_sc"), meta.get("lon_sc")      # approximate fix (5 km prior)
+    np.random.seed(7); cv2.setRNGSeed(7); torch.manual_seed(7)            # answers independent of order
+    res = pipe.run(image_path, meta)
+    if res.get("status") == "match" and all(math.isfinite(float(res.get(k, "nan"))) for k in ("lat", "lon")):
+        conf = min(1.0, max(0.0, float(res.get("confidence") or 0.0)))
+        return float(res["lat"]), float(res["lon"]), conf
+    return None
+
+
+def main():
+    if sys.argv[1:] != ["serve"]:
+        sys.exit("usage: run serve")
+    pipe = load()
+    if hasattr(signal, "SIGALRM"):
+        signal.signal(signal.SIGALRM, _alarm)
+    print("READY", flush=True)
+    header = next(csv.reader([sys.stdin.readline()]))
+    for line in iter(sys.stdin.readline, ""):
+        if not line.strip():
+            continue
+        row = dict(zip(header, next(csv.reader([line]))))
+        name = row.get("filename", "")
+        t0 = time.time()
+        fix = None
+        try:
+            if hasattr(signal, "SIGALRM"):
+                signal.setitimer(signal.ITIMER_REAL, HARD_LIMIT_S)
+            fix = localize_one(pipe, IMAGES / name, row)
+        except _Timeout:
+            log(f"{name}: hard time limit reached")
+        except Exception as e:            # one bad image must not end the run
+            log(f"{name}: {e!r}")
+        finally:
+            if hasattr(signal, "SIGALRM"):
+                signal.setitimer(signal.ITIMER_REAL, 0)
+        if fix is None:
+            print(f"RESULT,{name},no_match,,,", flush=True)
+        else:
+            lat, lon, conf = fix
+            print(f"RESULT,{name},match,{lat:.8f},{lon:.8f},{conf:.3f}", flush=True)
+        log(f"{name}: {'match' if fix else 'no_match'} {time.time() - t0:.1f} s")
+
+
+if __name__ == "__main__":
+    main()

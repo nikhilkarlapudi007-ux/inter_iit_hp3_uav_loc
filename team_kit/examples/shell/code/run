@@ -1,0 +1,12 @@
+#!/bin/sh
+# The smallest valid solution, in POSIX shell. It answers no_match for
+# each image. The contract (interface/SPEC.md) needs only an executable,
+# folders and lines of text. This solution needs no libraries, so it runs
+# directly on the base image.
+[ "$1" = serve ] || { echo "usage: run serve" >&2; exit 2; }
+echo READY
+read -r header
+# filename is always the first column of a metadata row.
+while IFS=, read -r filename rest; do
+    echo "RESULT,$filename,no_match,,,"
+done

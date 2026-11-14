@@ -1,0 +1,17 @@
+{
+ "base_chain_id": "sha256:9e762e22b018abc8541ed2e26e91efc19c584881a49566173be416a4ab080ae9",
+ "created": "2026-11-10T15:39:07+0530",
+ "image_digest": "sha256:355cf551df2036c334524b475bb5ded0e01885e198a7ef6d130dcc7488be839c",
+ "image_tag": "iit_6621:midterm",
+ "preprocess_hardware": "x86-64 laptop: AMD Ryzen 5 5600H, NVIDIA RTX 3050 Laptop GPU 4 GB, 7.3 GB RAM, Windows 11; code/preprocess run natively (Python 3.11, torch 2.6.0+cu124), same code as frozen",
+ "public_datasets": "none",
+ "solution_sha256": "f35048fc0bfcf9d954beed894dca26659832be9292da92a10b3531a4b35e13f2",
+ "storage_bytes": {
+  "code": 283790,
+  "image_above_base": 1551644160,
+  "models": 214532376,
+  "preprocess": 4631275693,
+  "total": 6397736019
+ },
+ "team": "IIT_6621"
+}

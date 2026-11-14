@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Entry point template (the serve protocol in interface/SPEC.md).
+
+    /data/code/run serve
+
+1. Load all the data that you need (models, indexes from /data/preprocess,
+   map tiles). Then print READY. The start-up is not timed (limit 10 min).
+   Thus, build TensorRT engines here, under /tmp.
+2. Read the metadata header line from stdin. Then read one metadata row for
+   each image. When a row arrives, its image is
+   /data/dataset/images/<filename>. It is the only image in that folder.
+3. For each row, print exactly one line within 30 s, and flush:
+       RESULT,<filename>,match,<lat>,<lon>,<confidence>
+       RESULT,<filename>,no_match,,,
+   lat/lon is the position of the UAV (WGS84).
+
+Only the lines that start with RESULT, count. The harness ignores all other
+lines on stdout. Write logs to stderr. All folders except /tmp are
+read-only. Use /tmp for scratch files.
+
+As shipped, this template answers no_match for each image. This output is
+valid and scores 0. Replace load() and localize_one() with your method.
+"""
+import csv
+import sys
+
+MAP = "/data/map"
+MODELS = "/data/models"
+PREPROCESS = "/data/preprocess"
+IMAGES = "/data/dataset/images"
+
+
+def load():
+    """Runs one time, before READY. Return the data that localize_one() needs."""
+    return {}
+
+
+def localize_one(image_path, meta, state):
+    """Return (lat, lon, confidence) or None for no_match.
+
+    image_path: 16-bit grayscale PNG, 320x256, as captured (not undistorted).
+        For example: cv2.imread(image_path, cv2.IMREAD_UNCHANGED) -> uint16 array
+    meta: the metadata row as a dict of strings (lat_sc, lon_sc, alt, yaw,
+        pitch, roll, cam_fx and more, see interface/metadata.schema.json).
+    """
+    return None
+
+
+def main():
+    if sys.argv[1:] != ["serve"]:
+        sys.exit("usage: run serve")
+    state = load()
+    print("READY", flush=True)
+    header = next(csv.reader([sys.stdin.readline()]))
+    for line in iter(sys.stdin.readline, ""):
+        meta = dict(zip(header, next(csv.reader([line]))))
+        name = meta["filename"]
+        try:
+            fix = localize_one(f"{IMAGES}/{name}", meta, state)
+        except Exception as e:  # one bad image must not end the run
+            print(f"{name}: {e!r}", file=sys.stderr, flush=True)
+            fix = None
+        if fix is None:
+            print(f"RESULT,{name},no_match,,,", flush=True)
+        else:
+            lat, lon, conf = fix
+            print(f"RESULT,{name},match,{lat:.8f},{lon:.8f},{conf:.3f}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

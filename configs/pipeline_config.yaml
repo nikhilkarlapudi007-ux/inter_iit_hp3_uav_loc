@@ -1,0 +1,75 @@
+# =============================================================================
+# pipeline_config.yaml -- UAV thermal -> satellite geo-localisation
+# =============================================================================
+# Reference preparation (advance window): scripts/geolocate.py prepare
+#   mosaic_1m.tif (1 m/px UTM), CFOG 2 m cache (dense coarse), Swin window index (swin coarse)
+# Online: scripts/geolocate.py run  (one worker process, 29 s watchdog per image)
+# The v1 embed/FAISS/ORB configuration is archived in archive/legacy_v1/configs/.
+# =============================================================================
+
+online:
+  # "swin_lg"  -> Swin-Tiny coarse tile retrieval -> SuperPoint + MINIMA-LightGlue fine search
+  # "dense_lg" -> dense CFOG/FFT coarse peaks     -> SuperPoint + MINIMA-LightGlue fine search
+  # "dense"    -> dense CFOG/FFT coarse + CFOG fine refinement (v2 baseline)
+  # "hybrid"   -> dense coarse -> satwarp (<200 m) / LightGlue / v2 cascade, 25 s budget (final; EVALUATION_RESULTS.md section 8)
+  mode: "hybrid"
+  reference_map: "dataset/reference/mosaic_1m.tif"   # built by scripts/build_reference.py
+
+  # Shared by all modes: search disc, attitude limits, camera calibration.
+  # The remaining keys are the dense localiser's (coarse stage of dense_lg; all of "dense").
+  localizer:
+    search_radius_m: 5000.0
+    search_margin_m: 150.0
+    coarse_template_px: 280
+    coarse_min_res: 2.0
+    coarse_max_res: 40.0
+    coarse_yaw_offsets: [0.0]
+    coarse_alt_scales: [1.0]
+    n_coarse_peaks: 60
+    coarse_n_orient: 9
+    fine_min_res: 1.0
+    fine_gsd_factor: 1.0
+    fine_search_m: 12.0
+    n_refine: 6
+    refine_search_m: 6.0
+    time_budget_s: 18.0
+    fine_yaw_offsets: [-4.0, -2.0, 0.0, 2.0, 4.0]
+    fine_alt_scales: [0.96, 1.0, 1.04]
+    n_orient: 9
+    max_fft_px: 3072
+    min_confidence: null       # dense: null -> calibrated threshold stored in confidence_model
+    confidence_model: "weights/confidence_model.json"
+    camera_calibration: "weights/camera_calibration.json"
+
+  # swin_lg / dense_lg
+  lg:
+    device: "auto"                                     # cuda if available
+    weights: "weights/minima_lightglue.pth"            # MINIMA-LightGlue (sha256 bd981be2...)
+    swin_weights: "weights/swin_tiny_patch4_window7_224.pth"
+    swin_batch_size: 64
+    n_tiles: 10                                        # kit ten-tile contract
+    total_budget_s: 25.0                               # coarse + fine; kit fine budget capped at 20 s
+    confidence_model: "weights/confidence_model_{coarse}_lg.json"   # missing -> kit review gate
+    min_confidence: null                               # null -> threshold stored in the model
+
+  # hybrid: dense coarse peaks shared by three branches, first accepting branch answers
+  #   lg      = kit LightGlue fine search (block above, dense coarse)
+  #   satwarp = satellite rendered into the camera view at each candidate (src/geoloc/satwarp.py)
+  #   v2      = dense CFOG verification/refinement + its gate (localizer block)
+  hybrid:
+    alt_split_m: 200.0
+    order_low: ["satwarp", "lg", "v2"]                 # alt < alt_split_m
+    order_high: ["lg", "v2"]
+    total_budget_s: 25.0                               # wall clock per image (coarse + branches)
+    agree: true                                        # no gate accepted: two branches within max(3 sigma, 25 m) -> answer (fit on Set A)
+    v2_confidence_model: "weights/confidence_model.json"
+    satwarp:
+      mosaic: "dataset/reference/mosaic_0p5m.tif"      # 0.5 m/px reference (geolocate.py prepare)
+      pad: 1.5                                         # render = pad x camera frame
+      upscale: 2.0                                     # SuperPoint on 2x images (both sides)
+      max_candidates: 40
+      nms_frac: 0.2                                    # merge candidates closer than 0.2 x footprint
+      swin_k: 10                                       # Swin windows interleaved with dense peaks
+      confidence_model: "weights/confidence_model_satwarp.json"   # missing -> inliers>=25 & 1.5x rival
+      min_inliers: 25
+      min_ratio: 1.5
