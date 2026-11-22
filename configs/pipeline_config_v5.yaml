@@ -52,7 +52,7 @@ online:
     swin_batch_size: 64
     n_tiles: 10
     total_budget_s: 25.0
-    confidence_model: "weights/confidence_model_{coarse}_lg_v3.json"   # = ..._lg.json + feature ranges
+    confidence_model: "weights/confidence_model_{coarse}_lg_v5.json"   # v5: refitted on Set A (scripts/fit_gates_v5.py)
     min_confidence: null
 
   hybrid:

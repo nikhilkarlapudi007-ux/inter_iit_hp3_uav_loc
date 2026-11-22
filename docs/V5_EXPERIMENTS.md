@@ -107,3 +107,9 @@ The queue is resumable and runs one GPU job at a time.
 - The queue was restarted after its script was edited, because bash reads scripts while running them.
 - A stray duplicate queue (PID 24080) and a stale wait loop from step 1 were stopped.
 - Running: the Set A job (PIDs 21604, 12224, 20676) and the queue (PID 5912).
+
+### Step 5 done, step 6 done (03:27)
+- Set A finished at 03:27 (mean 17.6 s per frame, faster than the 22 s estimate).
+- The queue refitted the LightGlue gate (threshold 0.92) and pointed `configs/pipeline_config_v5.yaml` at `weights/confidence_model_dense_lg_v5.json`.
+- Results: `docs/V5_RESULTS.md` §2. Summary: tile recall below 200 m 37 → 70 %; gate refit neutral; rescue +73 points on Set A with 0 wrong; T = 25 kept.
+- **Decision:** keep the rescue on and the v5 gate. Set B (step 7) started at 03:27 with exactly this config, so nothing needs re-running. Expected end about 04:40, then the MIND records (about 30 min).
