@@ -205,14 +205,23 @@ def find_peaks(score: np.ndarray, n: int, excl: int) -> list[Tuple[int, int, flo
     if cand.size == 0:
         return []
     vals = s[cand[:, 0], cand[:, 1]]
-    order = np.argsort(-vals)
+    order = np.argsort(-vals, kind="stable")
+    # Greedy NMS with a suppression raster: a candidate is rejected iff a kept peak lies within
+    # Chebyshev distance ``excl`` (the same rule as comparing against every kept peak, but O(1) per
+    # candidate).  Flat regions of the score map (no map coverage) make every pixel a "local
+    # maximum"; with the pairwise check those plateaus cost O(candidates x n) Python operations,
+    # up to minutes for n = 300.
+    H, W = s.shape
+    taken = np.zeros((H, W), bool)
     out: list[Tuple[int, int, float]] = []
     for i in order:
         r, c = int(cand[i, 0]), int(cand[i, 1])
-        if all(max(abs(r - r2), abs(c - c2)) > excl for r2, c2, _ in out):
-            out.append((r, c, float(vals[i])))
-            if len(out) >= n:
-                break
+        if taken[r, c]:
+            continue
+        out.append((r, c, float(vals[i])))
+        if len(out) >= n:
+            break
+        taken[max(0, r - excl):r + excl + 1, max(0, c - excl):c + excl + 1] = True
     return out
 
 

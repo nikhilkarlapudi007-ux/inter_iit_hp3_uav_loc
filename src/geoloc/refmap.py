@@ -214,6 +214,11 @@ class ReferenceMap:
         self._load_cache()
         return (round(res, 6), n_orient) in self._cache
 
+    def cache_resolutions(self, n_orient: int) -> list:
+        """Resolutions (m/px) of the pre-computed descriptor caches with ``n_orient`` channels."""
+        self._load_cache()
+        return sorted(r for (r, k) in self._cache if k == n_orient)
+
     def read_features(self, cx: float, cy: float, half_w: float, half_h: float, res: float, n_orient: int):
         """
         Window of pre-computed CFOG descriptors, snapped to the cache grid.
@@ -240,6 +245,22 @@ class ReferenceMap:
 
     def close(self) -> None:
         self.ds.close()
+
+
+def build_overviews(mosaic_path: Path | str, factors=(2, 4, 8, 16, 32)) -> list:
+    """Add internal overviews (average resampling) to a mosaic so that coarser reads
+    (satwarp renders and descriptor caches at > 1 m/px, high altitude) do not decimate the
+    full-resolution raster on the fly.  Idempotent; full-resolution reads are unchanged."""
+    import rasterio
+    from rasterio.enums import Resampling
+
+    with rasterio.open(mosaic_path, "r+") as ds:
+        have = set(ds.overviews(1))
+        if all(f in have for f in factors):
+            return sorted(have)
+        ds.build_overviews(sorted(have | set(factors)), Resampling.average)
+        ds.update_tags(ns="rio_overview", resampling="average")
+        return sorted(ds.overviews(1))
 
 
 def build_feature_cache(mosaic_path: Path | str, res: float = 2.0, n_orient: int = 9,

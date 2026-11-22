@@ -65,6 +65,9 @@ def branch_diagnostics(dg, r, sig, gx, gy) -> dict:
         return out
     out["answered_by"] = dg.get("answered_by", "")
     out["sigma"] = sig
+    for k, v in (dg.get("coarse_timing") or {}).items():     # where the coarse search spent its time
+        out[f"coarse_{k}"] = v
+    out["coarse_res"] = dg.get("coarse_res")
     for name, b in dg["branches"].items():
         out[f"{name}_ok"] = bool(b.get("ok"))
         out[f"{name}_accept"] = bool(b.get("accept"))
@@ -80,6 +83,9 @@ def branch_diagnostics(dg, r, sig, gx, gy) -> dict:
         for k in ("n_candidates", "n_verified", "budget_hit"):
             if k in b:
                 out[f"{name}_{k}"] = b[k]
+    out["gt_x"], out["gt_y"] = gx, gy
+    if dg.get("sw_fits"):
+        out["sw_fits"] = json.dumps(dg["sw_fits"])
     for key, col in (("peaks_xy", "gt_peak"), ("sw_cands_xy", "gt_swcand")):
         pts = dg.get(key) or []
         if pts:
@@ -87,8 +93,14 @@ def branch_diagnostics(dg, r, sig, gx, gy) -> dict:
             near = [i for i, x in enumerate(d) if x <= 30.0]
             out[f"{col}_rank"] = near[0] if near else -1
             out[f"{col}_min_dist"] = min(d)
-            if key == "sw_cands_xy" and near:
-                out["gt_swcand_source"] = pts[near[0]][2]
+            if key == "sw_cands_xy":
+                if near:
+                    out["gt_swcand_source"] = pts[near[0]][2]
+                # full candidate list (x, y, source, coarse score, swin sim, fused) for offline
+                # re-ranking studies: scripts/analyze_candidates.py
+                out["sw_cands"] = json.dumps([[round(float(p[0]), 1), round(float(p[1]), 1), p[2]]
+                                              + [None if v is None or not math.isfinite(float(v)) else round(float(v), 4)
+                                                 for v in p[3:]] for p in pts])
     return out
 
 

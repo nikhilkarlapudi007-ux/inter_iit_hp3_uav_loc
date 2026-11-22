@@ -147,6 +147,37 @@ Our entry points and Dockerfile are in **`deploy/`**. `deploy/README.md` shows h
    - **On this laptop:** `scripts/native_harness.py`. It runs the frozen files natively on the GPU with the kit's harness logic. Under arm64 emulation every image exceeds 30 s.
    - `scripts/native_harness.py`, `scripts/make_midterm_zip.py` and `scripts/report_native_results.py` were written for the midterm layout (`submission/`, `midterm_package/`). Adjust their paths before reusing them.
 
+## 6b. Final-phase development (v3, branch `final-dev`, from 14 Nov 2026)
+
+The midterm pipeline is untouched: `configs/pipeline_config.yaml`, the original gate files and git tag `midterm-hybrid` (commit 901c0a4 on branch `pipeline`). Running anything with that config reproduces the midterm behaviour; every v3 change is behind config keys whose defaults keep the old behaviour.
+
+The development configuration is `configs/pipeline_config_v3.yaml` (what changed is listed in its header; the plan is `docs/IMPLEMENTATION_PLAN.md`, the results `docs/V3_RESULTS.md`). Same commands, with `--config configs/pipeline_config_v3.yaml`:
+
+```bash
+# Set A with every branch recorded (fits the decision rules), Set B to confirm, final 500 held out
+bash scripts/run_bench_resume.sh dump/v3_A.csv dump/v3_A.log --config configs/pipeline_config_v3.yaml --start 0 --every 2 --seed 7 --resume --set hybrid.record_all=true
+$PY scripts/fit_hybrid.py --bench dump/v3_A.csv --out weights/hybrid_decision_v3.json
+$PY scripts/analyze_candidates.py --bench dump/v3_A.csv --max-alt 200     # recall@K by ordering, early stopping
+$PY scripts/compare_runs.py --old dump/hyb_B.csv --new dump/v3_B.csv --labels midterm v3
+$PY scripts/add_feature_ranges.py                                          # writes weights/*_v3.json (gates + feature ranges)
+```
+
+**Results (15 Nov 2026, `docs/V3_RESULTS.md`):** Set B 1568 → 1768 / 2500, held-out 500 (seeds 23–26) **2990 → 3502 / 5000 (70.0 %)**, 360 answered, 3 wrong (was 5), mean 9.9 s, max 26.9 s, no frame worse than in the midterm run.
+
+**v4 (19 Nov 2026, `docs/PIPELINE_V4.md`, results `docs/V4_RESULTS.md`):** `configs/pipeline_config_v4.yaml` = v3 + yaw hypotheses -4 / 0 / +4 deg in the dense search below 200 m, a logistic candidate re-ranker (CFOG, Swin, DINOv2, rank) and a DINOv2 window index (built by `prepare`, 302 MB for the dev mosaic). Set B 1768 -> 1852 / 2500, held-out 500 **3502 -> 3592 / 5000 (71.8 %)**, 2 wrong, mean 11.1 s. Same commands with `--config configs/pipeline_config_v4.yaml`; the full measurement is `bash scripts/run_v4_measure.sh`, the per-stage tables `python scripts/stage_report.py --runs v3=dump/v3_B.csv v4=dump/v4_B.csv`.
+
+**Reference artefacts for other altitudes.** `scripts/geolocate.py prepare` now also builds overview pyramids on both mosaics and CFOG caches at 4 / 8 / 16 m. To keep `dataset/reference/` byte-identical for the midterm pipeline, these were built in a copy, `dataset/reference_v3/` (mosaics copied, the unchanged 2 m cache / Swin index / tile table hard-linked):
+
+```bash
+$PY scripts/geolocate.py prepare --reference-dir dataset --work-dir dataset/reference_v3 --config configs/pipeline_config_v3.yaml
+$PY scripts/robustness_check.py --config configs/pipeline_config_v3_pyramid.yaml   # 500-3000 m code path, edge cases
+OUT=v3_pyr_final bash scripts/run_v3_final.sh   # with CFG=configs/pipeline_config_v3_pyramid.yaml: consistency run
+```
+
+`configs/pipeline_config_v3_pyramid.yaml` is `pipeline_config_v3.yaml` with the paths pointing at `dataset/reference_v3/`. The dev-set scores above were produced with `pipeline_config_v3.yaml` and `dataset/reference/`. Do not run `prepare` while a benchmark is reading the same directory.
+
+**Known residual weaknesses (v3):** v2 alone at about 350 m on repetitive terrain (2 of the 3 wrong answers; LightGlue had no fit or no time); one look-alike at 150 m passed the satwarp rule with exactly 25 inliers (also wrong in the midterm); below 160 m, 37 % of frames still have no candidate near the truth.
+
 ## 7. Where things are
 
 | Path | What |

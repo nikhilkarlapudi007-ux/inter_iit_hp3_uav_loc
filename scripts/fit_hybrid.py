@@ -99,6 +99,19 @@ def simulate(df, accept, cfg, budget):
             if accept[col].loc[idx]:
                 ans = col
                 break
+        if ans == "v2":
+            # v2 alone: altitude limit and satwarp-contradiction veto (same rules as lg_localizer._hybrid)
+            demote = cfg.get("v2max") is not None and r.alt > cfg["v2max"]
+            cm = cfg.get("contra", 0) or 0
+            swc = ran.get("satwarp")
+            if (cm and swc and bool(r.get(f"{swc}_ok")) and pd.notna(r.get(f"{swc}_lat"))
+                    and (r.get(f"{swc}__sw_inliers") or 0) >= cm and pd.notna(r.get("v2_lat"))):
+                dy = (r["v2_lat"] - r[f"{swc}_lat"]) * 111320.0
+                dx = (r["v2_lon"] - r[f"{swc}_lon"]) * 111320.0 * math.cos(math.radians(r["v2_lat"]))
+                if math.hypot(dx, dy) > max(3 * r.sigma, 25.0):
+                    demote = True
+            if demote:
+                ans = None
         if ans is None and cfg["agree"]:
             # two branches that ran and produced positions agree within max(3 sigma, 25 m):
             # answer with the higher-priority one (positions only -- never the truth)
@@ -154,13 +167,14 @@ def main():
         print(f"  {v}: teammate rule answered={int(r.sum())} pts={p[r.values].sum():.0f} wrong={(p[r.values]<0).sum()}")
     results = []
     orders_low = [["satwarp", "lg", "v2"], ["lg", "satwarp", "v2"], ["satwarp", "lg"], ["lg", "satwarp"], ["lg", "v2"]]
-    orders_high = [["lg", "v2"], ["lg", "satwarp", "v2"], ["satwarp", "lg", "v2"], ["lg"], ["lg", "satwarp"]]
+    orders_high = [["lg", "v2"], ["lg", "satwarp", "v2"], ["satwarp", "lg", "v2"], ["satwarp", "v2"], ["lg"],
+                   ["lg", "satwarp"]]
     for v in variants:
         for gate_kind in ("logistic", "rule"):
             acc = dict(base); acc[v] = oof[v] if gate_kind == "logistic" else rules[v]
-            for split, lo, hi, agree in itertools.product([0, 150, 200, 250, 1000], orders_low, orders_high,
-                                                          [False, True]):
-                cfg = dict(sw=v, split=split, low=lo, high=hi, agree=agree)
+            for split, lo, hi, agree, v2max, contra in itertools.product(
+                    [0, 150, 200, 250, 1000], orders_low, orders_high, [False, True], [None, 300], [0, 15]):
+                cfg = dict(sw=v, split=split, low=lo, high=hi, agree=agree, v2max=v2max, contra=contra)
                 pts, used, over = simulate(df, acc, cfg, a.budgets[0])
                 results.append(dict(cfg=cfg, gate=gate_kind, over=over, **summarize(df, pts, used)))
     res = sorted(results, key=lambda d: (-d["points"], d["wrong"], len(d["cfg"]["low"]) + len(d["cfg"]["high"])))

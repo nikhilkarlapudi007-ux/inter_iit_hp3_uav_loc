@@ -35,8 +35,9 @@ SIDES_M = (150, 210, 300, 420, 590)   # covers 320x256 px frames at 100-350 m (s
 MIN_WINDOW_VALID = 0.6
 
 
-def _index_path(mosaic: Path, side: int) -> Path:
-    return mosaic.with_name(f"{mosaic.stem}_swin_{side}.npz")
+def _index_path(mosaic: Path, side: int, tag: str = "swin") -> Path:
+    """Window index of one descriptor (``tag``: swin, convnext, dinov2, ...) and window size."""
+    return mosaic.with_name(f"{mosaic.stem}_{tag}_{side}.npz")
 
 
 def _fill(win: np.ndarray, valid: np.ndarray) -> np.ndarray:
@@ -46,8 +47,9 @@ def _fill(win: np.ndarray, valid: np.ndarray) -> np.ndarray:
     return out
 
 
-def build_swin_index(mosaic: Path | str, retriever, sides=SIDES_M) -> List[Path]:
-    """Offline: descriptors of every mostly-valid square window of each size."""
+def build_swin_index(mosaic: Path | str, retriever, sides=SIDES_M, tag: str = "swin") -> List[Path]:
+    """Offline: descriptors of every mostly-valid square window of each size (any retriever with
+    ``extract_batch_descriptors``; ``tag`` names the index files)."""
     import rasterio
     from rasterio.windows import Window
 
@@ -57,7 +59,7 @@ def build_swin_index(mosaic: Path | str, retriever, sides=SIDES_M) -> List[Path]
         L, T = ds.transform.c, ds.transform.f
         W, H = ds.width, ds.height
         for side in sides:
-            path = _index_path(mosaic, side)
+            path = _index_path(mosaic, side, tag)
             if path.exists():
                 out.append(path)
                 continue
@@ -83,21 +85,22 @@ def build_swin_index(mosaic: Path | str, retriever, sides=SIDES_M) -> List[Path]
                     if len(batch) >= 256:
                         flush()
             flush()
+            dim = int(getattr(retriever, "embed_dim", 768))
             np.savez(path, centres=np.asarray(centres, np.float64).reshape(-1, 2),
-                     desc=np.vstack(descs) if descs else np.zeros((0, 768), np.float16), side=side)
-            logger.info("Swin index side=%dm: %d windows in %.0fs", side, len(centres), time.perf_counter() - t0)
+                     desc=np.vstack(descs) if descs else np.zeros((0, dim), np.float16), side=side)
+            logger.info("%s index side=%dm: %d windows in %.0fs", tag, side, len(centres), time.perf_counter() - t0)
             out.append(path)
     return out
 
 
 class SwinCoarse:
-    def __init__(self, mosaic: Path | str, retriever, tiles, sides=SIDES_M) -> None:
-        self.retriever, self.tiles = retriever, tiles
+    def __init__(self, mosaic: Path | str, retriever, tiles, sides=SIDES_M, tag: str = "swin") -> None:
+        self.retriever, self.tiles, self.tag = retriever, tiles, tag
         self.index: Dict[int, Tuple[np.ndarray, np.ndarray]] = {}
         for side in sides:
-            p = _index_path(Path(mosaic), side)
+            p = _index_path(Path(mosaic), side, tag)
             if not p.exists():
-                raise FileNotFoundError(f"{p} missing: run `geolocate.py prepare` (Swin index)")
+                raise FileNotFoundError(f"{p} missing: run `geolocate.py prepare` ({tag} index)")
             # descriptors as a read-only memmap (file-backed, not committed RAM); extracted once
             dpath = p.with_suffix(".desc.npy")
             with np.load(p) as d:
@@ -150,23 +153,47 @@ class SwinCoarse:
         return dict(tiles=ranked[:k], scores=scores[:k], ranking=ranked, side=side,
                     n_windows=int(inside.sum()))
 
-    def rank_windows(self, ortho, mask, nadir_px, x0: float, y0: float, radius: float, k: int,
-                     nms_m: float) -> List[Dict]:
-        """Top-``k`` implied nadir positions (one per window, greedy NMS at ``nms_m``)."""
+    def query_sims(self, ortho, mask, nadir_px, x0: float, y0: float, radius: float) -> Dict:
+        """One query descriptor; cosine similarity of every window inside the disc, expressed at
+        the window's implied nadir position (nx, ny).  Shared by the window ranking and the
+        re-ranking of dense peaks (``point_sims``)."""
         crop, side_m, (dx, dy) = self.query_image(ortho, mask, nadir_px)
         side = min(self.index, key=lambda s: abs(math.log(s / max(side_m, 1.0))))
         centres, desc = self.index[side]
         nx, ny = centres[:, 0] + dx, centres[:, 1] + dy
         inside = (nx - x0) ** 2 + (ny - y0) ** 2 <= radius ** 2
         if not inside.any():
-            return []
+            return dict(side=side, nx=np.zeros(0), ny=np.zeros(0), sims=np.zeros(0, np.float32))
         q = self.retriever.extract_descriptor(crop).astype(np.float32)
         sims = desc[inside].astype(np.float32) @ q
-        nx, ny = nx[inside], ny[inside]
+        return dict(side=side, nx=nx[inside], ny=ny[inside], sims=sims)
+
+    @staticmethod
+    def rank_windows_from(qs: Dict, k: int, nms_m: float) -> List[Dict]:
+        """Top-``k`` implied nadir positions (one per window, greedy NMS at ``nms_m``)."""
+        nx, ny, sims = qs["nx"], qs["ny"], qs["sims"]
         out: List[Dict] = []
         for i in np.argsort(-sims, kind="stable"):
             if all(math.hypot(nx[i] - o["x"], ny[i] - o["y"]) > nms_m for o in out):
                 out.append(dict(x=float(nx[i]), y=float(ny[i]), score=float(sims[i]), source="swin"))
                 if len(out) >= k:
                     break
+        return out
+
+    def rank_windows(self, ortho, mask, nadir_px, x0: float, y0: float, radius: float, k: int,
+                     nms_m: float) -> List[Dict]:
+        return self.rank_windows_from(self.query_sims(ortho, mask, nadir_px, x0, y0, radius), k, nms_m)
+
+    @staticmethod
+    def point_sims(qs: Dict, pts, max_dist_m: float) -> np.ndarray:
+        """Best window similarity within ``max_dist_m`` of each (x, y) point; NaN when no window."""
+        out = np.full(len(pts), np.nan)
+        nx, ny, sims = qs["nx"], qs["ny"], qs["sims"]
+        if sims.size == 0:
+            return out
+        r2 = max_dist_m ** 2
+        for i, (px, py) in enumerate(pts):
+            m = (nx - px) ** 2 + (ny - py) ** 2 <= r2
+            if m.any():
+                out[i] = float(sims[m].max())
         return out

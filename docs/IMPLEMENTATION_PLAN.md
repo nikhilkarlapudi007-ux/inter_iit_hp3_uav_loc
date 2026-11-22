@@ -1,5 +1,26 @@
 # Implementation Plan for the Final Pipeline
 
+## Status (15 Nov 2026)
+
+Implemented and measured on the dev set (branch `final-dev`, `configs/pipeline_config_v3.yaml`; results in `docs/V3_RESULTS.md`, description in `docs/PIPELINE_V3.md`):
+
+| Step | Status |
+|---|---|
+| A1 benchmark instrumentation | Done: truth rank in the candidate list, per-candidate fits and scores, coarse-stage timing; `scripts/analyze_candidates.py`, `scripts/compare_runs.py`. The west/east spatial split was not needed (no learned component was trained). |
+| A2 reference pyramid and multi-resolution CFOG | Done (`build_overviews`, caches at 2/4/8/16 m, cache snapping, pyramid-level renders). Built for the dev mosaic in `dataset/reference_v3/` (the midterm's `dataset/reference/` is untouched); `configs/pipeline_config_v3_pyramid.yaml` uses it. Dev scores were produced with the 2 m cache only; the robustness check and a consistency run exercise the pyramid. |
+| A3 gate hygiene | Done differently: instead of dropping `log_alt`, every gate feature is clamped to its fitted range and to ±5 standard deviations (`weights/*_v3.json`), and v2 alone is limited to the dev altitude range. Identical output on the dev set, no extrapolation outside it. |
+| A4 Jetson baseline | Not done: no Jetson available. |
+| B1 deep candidate list with re-ranking | Done: 300 peaks below a 600 m footprint, fused CFOG + Swin ordering (weight 1), cap 100. Recall@40 of the truth 56 % → 67 %, any-rank 47 % → 79 %. |
+| B2 verifier throughput | Done by early stopping (≥ 10 candidates, best ≥ 40 inliers): identical decisions on Set A, 40–70 % fewer verifications; correct frames now take about 4 s. Batching and FP16 not done. |
+| B3 verifier at all altitudes | Done: satwarp first at every altitude, reading the pyramid level nearest GSD/2. |
+| B4 decision policy | Done: v2 alone only ≤ 370 m calibrated altitude, vetoed by a conflicting satwarp fit (≥ 15 inliers), agreement rule kept, disc check. |
+| C1 DEM / height above ground | Not done (needs the organisers' answer on downloading public data; no measurable effect on the flat dev area). |
+| C2 synthetic stress sets | Not done; `scripts/robustness_check.py` with faked altitudes is the only high-altitude exercise. |
+| C3 learned re-ranker | Not needed: B1 reached the recall target without training. |
+| C4 TensorRT and Orin budgets | Not done: no Jetson. |
+| D1 report run | Set A / Set B done; the held-out 500-frame run (seeds 23–26) is reported in `docs/V3_RESULTS.md`. |
+| D2 preprocessing rehearsal at scale | Not done. |
+
 Written 14 Nov 2026. Companion to `docs/FINAL_PLAN.md` (gap analysis between the dev conditions and the final evaluation). This document says what to build, in what order, in which files, and how each step is tested on the only data we have: the 500 dev frames (100–351 m) and the 24 × 37 km Cartosat-3 mosaic.
 
 ## 0. Decision

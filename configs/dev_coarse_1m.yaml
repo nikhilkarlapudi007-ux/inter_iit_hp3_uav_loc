@@ -1,0 +1,83 @@
+# dev_coarse_1m.yaml -- pipeline_config_v3.yaml with one coarse-search variant for the retrieval study (scripts/record_coarse.py): coarse_min_res: 1.0
+# =============================================================================
+# pipeline_config_v3.yaml -- final-phase development of the hybrid cascade
+# =============================================================================
+# The midterm configuration is configs/pipeline_config.yaml (unchanged, git tag midterm-hybrid).
+# Differences (docs/IMPLEMENTATION_PLAN.md):
+#   * low altitude: 300 coarse peaks instead of 60, re-ranked with the Swin window similarity,
+#     up to 120 satwarp candidates (the time budget still cuts the list);
+#   * satwarp (render-and-match) runs at every altitude and first, reading the mosaic pyramid
+#     level nearest the frame's GSD; the 800 m tile LightGlue branch is kept as the second verifier;
+#   * v2 may answer alone only inside the altitude range its gate was fitted on (<= 351 m) and
+#     not when satwarp found a solid fit elsewhere; the gates clamp their features (no extrapolation);
+#   * the coarse search snaps to the nearest CFOG cache (2 / 4 / 8 / 16 m).
+# =============================================================================
+
+online:
+  mode: "hybrid"
+  reference_map: "dataset/reference/mosaic_1m.tif"
+
+  localizer:
+    search_radius_m: 5000.0
+    search_margin_m: 150.0
+    coarse_template_px: 280
+    coarse_min_res: 1.0
+    coarse_max_res: 40.0
+    coarse_yaw_offsets: [0.0]
+    coarse_alt_scales: [1.0]
+    n_coarse_peaks: 60
+    n_coarse_peaks_low: 300          # footprint < low_footprint_m: deeper list for the satwarp verifier
+    low_footprint_m: 600.0
+    coarse_n_orient: 9
+    fine_min_res: 1.0
+    fine_gsd_factor: 1.0
+    fine_search_m: 12.0
+    n_refine: 6
+    refine_search_m: 6.0
+    time_budget_s: 18.0
+    fine_yaw_offsets: [-4.0, -2.0, 0.0, 2.0, 4.0]
+    fine_alt_scales: [0.96, 1.0, 1.04]
+    n_orient: 9
+    max_fft_px: 3072
+    min_confidence: null
+    confidence_model: "weights/confidence_model_v3.json"      # = confidence_model.json + feature ranges (clamped)
+    camera_calibration: "weights/camera_calibration.json"
+
+  lg:
+    device: "auto"
+    weights: "weights/minima_lightglue.pth"
+    swin_weights: "weights/swin_tiny_patch4_window7_224.pth"
+    swin_batch_size: 64
+    n_tiles: 10
+    total_budget_s: 25.0
+    confidence_model: "weights/confidence_model_{coarse}_lg_v3.json"   # = ..._lg.json + feature ranges
+    min_confidence: null
+
+  hybrid:
+    alt_split_m: 200.0
+    order_low: ["satwarp", "lg", "v2"]
+    order_high: ["satwarp", "lg", "v2"]     # render-and-match verifier at every altitude
+    total_budget_s: 25.0
+    agree: true
+    v2_confidence_model: "weights/confidence_model_v3.json"
+    v2_alone_max_alt_m: 370.0               # compared with the *calibrated* altitude (x1.05), like the gate's
+                                            # log_alt feature; 370 = the dev range (raw 100-351 m). Above it
+                                            # v2 needs another branch to agree.
+    contradiction_min_inliers: 15           # satwarp fit elsewhere with >= 15 inliers vetoes v2 alone
+    satwarp:
+      mosaic: "dataset/reference/mosaic_0p5m.tif"
+      pad: 1.5
+      upscale: 2.0
+      max_candidates: 40
+      max_candidates_low: 100            # Set A: no truth beyond rank 80 of the fused list (161 frames)
+      rerank_swin_w: 1.0                 # Set A: recall@40 67 % (coarse order alone 56 %)
+      max_time_s: 14.0                   # leaves LightGlue (>= 8 s) and v2 their minimum time after satwarp
+      early_stop:                        # Set A: identical decisions, 40 % (low) / 71 % (high) fewer verifications
+        n_min: 10
+        min_inliers: 40
+        min_ratio: 1.5
+      nms_frac: 0.2
+      swin_k: 10
+      confidence_model: "weights/confidence_model_satwarp.json"
+      min_inliers: 25
+      min_ratio: 1.5

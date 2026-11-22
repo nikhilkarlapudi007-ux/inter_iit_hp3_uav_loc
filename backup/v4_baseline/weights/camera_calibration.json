@@ -1,0 +1,8 @@
+{
+  "yaw_bias_deg": -1.0,
+  "alt_scale": 1.0500000000000003,
+  "pitch_bias_deg": 0.3120423425903513,
+  "roll_bias_deg": -0.9516702650716341,
+  "n_frames": 98,
+  "source": "dev flights (scripts/calibrate_camera.py)"
+}

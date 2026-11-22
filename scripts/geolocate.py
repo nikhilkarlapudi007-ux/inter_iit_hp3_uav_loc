@@ -44,9 +44,10 @@ logger = logging.getLogger("geolocate")
 
 # ---------------------------------------------------------------------------
 def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, resolution: float = 1.0,
-            feat_res: float = 2.0, n_orient: int = 9) -> Path:
+            feat_res: float = 2.0, n_orient: int = 9, feat_res_extra=(4.0, 8.0, 16.0),
+            overview_factors=(2, 4, 8, 16, 32)) -> Path:
     from scripts.build_reference import find_rasters
-    from src.geoloc.refmap import build_feature_cache, build_mosaic
+    from src.geoloc.refmap import build_feature_cache, build_mosaic, build_overviews
 
     work_dir.mkdir(parents=True, exist_ok=True)
     mosaic = work_dir / f"mosaic_{resolution:g}m.tif"
@@ -57,17 +58,25 @@ def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, res
             raise SystemExit(f"no georeferenced rasters under {reference_dir}")
         logger.info("Building mosaic from %d raster(s)", len(rasters))
         build_mosaic(rasters, mosaic, resolution=resolution)
-    cache = work_dir / f"{mosaic.stem}_cfog_{feat_res:g}m_{n_orient}.json"
-    if not cache.exists():
-        logger.info("Building %.1f m descriptor cache", feat_res)
-        build_feature_cache(mosaic, res=feat_res, n_orient=n_orient)
+    # internal overview pyramid: coarse reads (descriptor caches > 1 m, high-altitude renders) are cheap
+    logger.info("Overviews of %s: %s", mosaic.name, build_overviews(mosaic, overview_factors))
+    # descriptor caches at the coarse-search resolution and its multiples: the coarse search snaps to
+    # the cache nearest the frame's footprint (2 m up to ~500 m altitude, 4 / 8 / 16 m above)
+    for fr in (feat_res, *feat_res_extra):
+        cache = work_dir / f"{mosaic.stem}_cfog_{fr:g}m_{n_orient}.json"
+        if not cache.exists():
+            logger.info("Building %.1f m descriptor cache", fr)
+            build_feature_cache(mosaic, res=fr, n_orient=n_orient)
     cfg = _load_online(config)
     hybrid = cfg.get("mode") == "hybrid"
     if hybrid:   # satwarp renders from a 0.5 m/px mosaic of the same rasters
         fine = work_dir / "mosaic_0.5m.tif"
-        if not fine.exists():
+        if not fine.exists() and not (work_dir / "mosaic_0p5m.tif").exists():
             logger.info("Building 0.5 m mosaic (satwarp)")
             build_mosaic(find_rasters(reference_dir), fine, resolution=0.5)
+        for f_ in (fine, work_dir / "mosaic_0p5m.tif"):
+            if f_.exists():
+                logger.info("Overviews of %s: %s", f_.name, build_overviews(f_, overview_factors))
     swin_k = int(((cfg.get("hybrid") or {}).get("satwarp") or {}).get("swin_k", 10)) if hybrid else 0
     if cfg.get("mode") == "swin_lg" or swin_k > 0:   # Swin-Tiny descriptors of every reference window
         from src.geoloc.swin_coarse import build_swin_index
@@ -79,6 +88,15 @@ def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, res
         retr = SwinRetriever(device=dev, batch_size=int(lg.get("swin_batch_size", 64)),
                              weights_path=str(_abs(lg.get("swin_weights", "weights/swin_tiny_patch4_window7_224.pth"))))
         build_swin_index(mosaic, retr)
+        del retr
+        # extra window-descriptor indexes for the candidate re-ranking (hybrid.satwarp.extra_desc)
+        for e in (((cfg.get("hybrid") or {}).get("satwarp") or {}).get("extra_desc") or []):
+            from src.geoloc.desc_retriever import DescriptorRetriever
+            logger.info("Building %s window index (%s)", e["tag"], e["model"])
+            r2 = DescriptorRetriever(e["model"], _abs(e.get("weights")), int(e.get("input_size", 224)), device=dev,
+                                     batch_size=int(lg.get("swin_batch_size", 64)))
+            build_swin_index(mosaic, r2, tag=e["tag"])
+            del r2
     logger.info("Reference preprocessing wall-clock: %.1f s", time.time() - t0)
     return mosaic
 

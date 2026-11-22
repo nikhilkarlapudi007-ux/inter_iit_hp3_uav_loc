@@ -10,3 +10,6 @@ dump
 /hp3_midterm_team
 weights/swin_tiny_patch4_window7_224.pth
 weights/convnext_tiny_1k_224.pth
+
+# unused by v4 and above the GitHub 100 MB limit
+weights/convnext_tiny_timm.pth

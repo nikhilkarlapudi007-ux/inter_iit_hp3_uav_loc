@@ -1,6 +1,6 @@
 # Hybrid Thermal-to-Satellite Pipeline
 
-The current pipeline, with `online.mode: "hybrid"` in `configs/pipeline_config.yaml`. This document describes only what runs today. Results are in `docs/MIDTERM_RESULTS.md`.
+The midterm pipeline (10 Nov 2026), with `online.mode: "hybrid"` in `configs/pipeline_config.yaml`; git tag `midterm-hybrid`. Results are in `docs/MIDTERM_RESULTS.md`. The final-phase development version (v3, `configs/pipeline_config_v3.yaml`) is described in `docs/PIPELINE_V3.md` with its results in `docs/V3_RESULTS.md`; this document is unchanged and still describes exactly what the midterm configuration runs.
 
 ## 1. The problem in one paragraph
 

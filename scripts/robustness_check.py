@@ -54,10 +54,19 @@ def main():
         meta = {k: v for k, v in meta.items() if k not in ("lat_gtruth", "lon_gtruth")}
         t = time.perf_counter()
         try:
-            res = pipe.run(path, meta)
+            res = pipe.run(path, meta, return_diag=True)
             dt = time.perf_counter() - t
             ok = dt <= 29.0
-            print(f"{'OK  ' if ok else 'SLOW'} {name:18s} {res.get('status'):9s} {dt:5.1f}s", flush=True)
+            dg = res.get("diag") or {}
+            br = dg.get("branches") or {}
+            extra = ""
+            if dg.get("coarse_res"):
+                extra += f" coarse {dg['coarse_res']:g} m/px, {dg.get('n_peaks', 0)} peaks"
+            if "satwarp" in br:
+                extra += f"; satwarp {br['satwarp'].get('n_verified', 0)} cands {br['satwarp'].get('t', 0):.1f}s"
+            if dg.get("answered_by"):
+                extra += f"; by {dg['answered_by']}"
+            print(f"{'OK  ' if ok else 'SLOW'} {name:18s} {res.get('status'):9s} {dt:5.1f}s{extra}", flush=True)
             fails += not ok
         except Exception as exc:  # noqa: BLE001
             fails += 1

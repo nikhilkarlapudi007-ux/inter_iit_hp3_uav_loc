@@ -1,0 +1,46 @@
+{
+  "cfg": {
+    "sw": "satwarp",
+    "split": 200,
+    "low": [
+      "lg",
+      "satwarp",
+      "v2"
+    ],
+    "high": [
+      "lg",
+      "v2"
+    ],
+    "agree": false,
+    "v2max": null,
+    "contra": 0
+  },
+  "gate": null,
+  "gate_kind": "rule",
+  "fitted_on": "dump\\v3_A.csv",
+  "setA": {
+    "cfg": {
+      "sw": "satwarp",
+      "split": 200,
+      "low": [
+        "lg",
+        "satwarp",
+        "v2"
+      ],
+      "high": [
+        "lg",
+        "v2"
+      ],
+      "agree": false,
+      "v2max": null,
+      "contra": 0
+    },
+    "gate": "rule",
+    "over": 82,
+    "points": 1704,
+    "score": 40.9,
+    "answered": 172,
+    "le1s": 168,
+    "wrong": 0
+  }
+}

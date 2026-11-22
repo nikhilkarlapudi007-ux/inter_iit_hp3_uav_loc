@@ -42,8 +42,14 @@ class LocalizerConfig:
     coarse_yaw_offsets: Sequence[float] = (0.0,)
     coarse_alt_scales: Sequence[float] = (1.0,)
     n_coarse_peaks: int = 60
+    n_coarse_peaks_low: int = 0            # > 0: deeper peak list when the footprint is < low_footprint_m
+    low_footprint_m: float = 600.0
+    coarse_yaw_offsets_low: Sequence[float] = ()   # non-empty: yaw hypotheses below coarse_yaw_footprint_m (else coarse_yaw_offsets)
+    coarse_yaw_footprint_m: float = 0.0    # footprint below which coarse_yaw_offsets_low applies (0 = low_footprint_m)
     coarse_n_orient: int = 9
     coarse_snap_to_cache: bool = False     # hybrid enables it (see coarse_search)
+    cache_snap_finer: float = 1.25         # use a finer cache if the template grows by at most this factor
+    cache_snap_coarser: float = 1.6        # use a coarser cache if the template shrinks by at most this factor
     # fine stage
     fine_min_res: float = 1.0
     fine_gsd_factor: float = 1.0           # fine res = max(fine_min_res, factor * GSD)
@@ -75,6 +81,17 @@ class LocalizationResult:
     diag: Dict[str, Any] = field(default_factory=dict)
 
 
+def nms_peaks(peaks: List[Dict[str, Any]], sep: float, n: int) -> List[Dict[str, Any]]:
+    """Greedy NMS over score-sorted peak dicts: keep a peak when it is > sep from every kept one."""
+    kept: List[Dict[str, Any]] = []
+    for p in peaks:
+        if all(math.hypot(p["x"] - q["x"], p["y"] - q["y"]) > sep for q in kept):
+            kept.append(p)
+        if len(kept) >= n:
+            break
+    return kept
+
+
 class DenseLocalizer:
     def __init__(self, refmap: ReferenceMap | str, cfg: Optional[LocalizerConfig] = None,
                  confidence_fn=None) -> None:
@@ -102,6 +119,7 @@ class DenseLocalizer:
         the nadir point move anywhere within ``radius`` of (cx, cy).
         Returns (peaks sorted by score, info).
         """
+        nom_idx = next((i for i, t in enumerate(temps) if float(t["yaw_off"]) == 0.0 and float(t["alt_scale"]) == 1.0), 0)
         if not temps:
             return [], {}
         # window must contain the template for any nadir within radius
@@ -120,6 +138,7 @@ class DenseLocalizer:
         peaks = []
         z_samples: List[np.ndarray] = []
         any_valid = False
+        timing = dict(t_read=0.0, t_fft=0.0, t_peaks=0.0, n_tiles=0)   # diagnostics: where the time goes
         for ti in range(n_t):
             for tj in range(n_t):
                 tcx = cx - radius + (tj + 0.5) * tile
@@ -130,6 +149,7 @@ class DenseLocalizer:
                 if dx * dx + dy * dy > radius * radius:
                     continue
                 half = tile / 2 + ext + 2 * res
+                t_r = time.perf_counter()
                 if self.map.has_features(res, n_orient):
                     mfeat, mv, (xl, yt) = self.map.read_features(tcx, tcy, half, half, res, n_orient)
                 else:
@@ -137,9 +157,12 @@ class DenseLocalizer:
                     mfeat, mv = (cfog(mimg, mvalid.astype(np.uint8), n_orient=n_orient, erode_px=1)
                                  if mvalid.mean() >= 0.02 else (None, mvalid))
                     del mimg
+                timing["t_read"] += time.perf_counter() - t_r
                 if mfeat is None or mv.mean() < 0.02:
                     continue
                 any_valid = True
+                timing["n_tiles"] += 1
+                t_f = time.perf_counter()
                 ms = MapSpectrum(mfeat, mv, fast_shape(mfeat.shape[1], mfeat.shape[2]))
                 del mfeat, mv  # only the spectrum is needed from here on
                 for hi, t in enumerate(temps):
@@ -147,6 +170,8 @@ class DenseLocalizer:
                     if f.shape[1] >= ms.H or f.shape[2] >= ms.W:
                         continue
                     sc = correlate(ms, f, v).score
+                    timing["t_fft"] += time.perf_counter() - t_f
+                    t_f = time.perf_counter()
                     Hs, Ws = sc.shape
                     cols = xl + (np.arange(Ws) + nx + 0.5) * res
                     rows = yt - (np.arange(Hs) + ny + 0.5) * res
@@ -158,26 +183,36 @@ class DenseLocalizer:
                         rr, cc = subpixel_peak(sc, r, c)
                         peaks.append(dict(x=xl + (cc + nx + 0.5) * res, y=yt - (rr + ny + 0.5) * res,
                                           score=s, yaw_off=t["yaw_off"], alt_scale=t["alt_scale"], res=res))
-                    if hi == 0:
+                    if hi == nom_idx:
                         fin = sc[np.isfinite(sc)]
                         if fin.size:
                             z_samples.append(fin[:: max(1, fin.size // 50000)])
                     del sc, allowed, inside
+                    timing["t_peaks"] += time.perf_counter() - t_f
+                    t_f = time.perf_counter()
                 del ms
         if not any_valid:
-            return [], {"reason": "outside_map"}
+            return [], {"reason": "outside_map", "timing": timing}
         peaks.sort(key=lambda d: -d["score"])
         # NMS across hypotheses (same location found under several yaw/scale)
         sep = max(4 * res, 0.25 * ext)
-        kept: List[Dict[str, Any]] = []
-        for p in peaks:
-            if all(math.hypot(p["x"] - q["x"], p["y"] - q["y"]) > sep for q in kept):
-                kept.append(p)
-            if len(kept) >= n_peaks:
-                break
-        info: Dict[str, Any] = {}
-        if kept and z_samples:
-            info["z"] = robust_z(np.concatenate(z_samples), kept[0]["score"])
+        kept = nms_peaks(peaks, sep, n_peaks)
+        info: Dict[str, Any] = {"timing": timing}
+        if len(temps) > 1:
+            # The list the nominal template alone would give (what the v2 gate and the LightGlue tile
+            # ranking were fitted on); the merged list is for the candidate verifier.
+            nom = temps[nom_idx]
+            nominal = nms_peaks([p for p in peaks if p["yaw_off"] == nom["yaw_off"] and p["alt_scale"] == nom["alt_scale"]],
+                                sep, n_peaks)
+            info["nominal_peaks"] = nominal
+        else:
+            nominal = kept
+        if z_samples:
+            zs = np.concatenate(z_samples)
+            if nominal:
+                info["z"] = robust_z(zs, nominal[0]["score"])
+            if kept:
+                info["z_all"] = robust_z(zs, kept[0]["score"])
         return kept, info
 
     # ------------------------------------------------------------------
@@ -209,15 +244,27 @@ class DenseLocalizer:
         cfg = self.cfg
         footprint = 2.0 * cam.cx * cam.alt / cam.fx
         cres = float(np.clip(footprint / cfg.coarse_template_px, cfg.coarse_min_res, cfg.coarse_max_res))
-        # Snap to the pre-computed descriptor resolution when close (template <= 25 % larger):
-        # otherwise the whole disc's descriptors are recomputed per image (~350 m: 2.1 m/px).
-        if (cfg.coarse_snap_to_cache and cres != cfg.coarse_min_res and cres <= 1.25 * cfg.coarse_min_res
-                and self.map.has_features(cfg.coarse_min_res, cfg.coarse_n_orient)):
-            cres = cfg.coarse_min_res
+        # Snap to the nearest pre-computed descriptor cache (2 / 4 / 8 / 16 m ...) when the template
+        # stays within [1/cache_snap_coarser, cache_snap_finer] of its nominal size: otherwise the
+        # whole disc's descriptors are recomputed per image (~350 m: 2.1 m/px -> 2 m cache).
+        if cfg.coarse_snap_to_cache:
+            snap = pick_cache_resolution(cres, self.map.cache_resolutions(cfg.coarse_n_orient),
+                                         cfg.cache_snap_finer, cfg.cache_snap_coarser)
+            if snap is not None:
+                cres = snap
         radius = cfg.search_radius_m + cfg.search_margin_m
-        temps = self._templates(img, cam, cres, gamma, cfg.coarse_yaw_offsets, cfg.coarse_alt_scales,
+        n_peaks = cfg.n_coarse_peaks
+        if cfg.n_coarse_peaks_low > 0 and footprint < cfg.low_footprint_m:
+            n_peaks = cfg.n_coarse_peaks_low
+        yaw_offs = cfg.coarse_yaw_offsets
+        if cfg.coarse_yaw_offsets_low and footprint < (cfg.coarse_yaw_footprint_m or cfg.low_footprint_m):
+            yaw_offs = cfg.coarse_yaw_offsets_low
+        t_t = time.perf_counter()
+        temps = self._templates(img, cam, cres, gamma, yaw_offs, cfg.coarse_alt_scales,
                                 cfg.coarse_n_orient)
-        coarse, cinfo = self._search(temps, cres, x0, y0, radius, cfg.n_coarse_peaks, cfg.coarse_n_orient)
+        t_t = time.perf_counter() - t_t
+        coarse, cinfo = self._search(temps, cres, x0, y0, radius, n_peaks, cfg.coarse_n_orient)
+        cinfo.setdefault("timing", {})["t_templates"] = t_t
         release()        # the coarse FFT working set (~1 GB on GPU) is not needed after this
         return coarse, cres, cinfo
 
@@ -271,6 +318,17 @@ class DenseLocalizer:
         conf = float(self.confidence_fn(diag["features"]))
         status = "match" if conf >= cfg.min_confidence else "no_match"
         return LocalizationResult(status, lat, lon, conf, diag)
+
+
+def pick_cache_resolution(cres: float, available: Sequence[float], finer: float = 1.25,
+                          coarser: float = 1.6) -> Optional[float]:
+    """Pre-computed cache resolution to use for a nominal coarse resolution ``cres``: the nearest
+    one in log space (ties -> finer) among those that keep the template within
+    [1/coarser, finer] of its nominal size.  None when no cache qualifies (compute on the fly)."""
+    ok = [r for r in available if cres / finer <= r <= cres * coarser]
+    if not ok:
+        return None
+    return min(ok, key=lambda r: (abs(math.log(r / cres)), r))
 
 
 def confidence_features(best, fines, coarse, diag, cam) -> Dict[str, float]:
@@ -336,10 +394,18 @@ def load_confidence_model(path: Optional[str]):
     mean = np.asarray(m["mean"], float)
     std = np.asarray(m["std"], float)
     b = float(m["intercept"])
+    # Guard against extrapolation outside the fitting data (for example altitude above the dev range):
+    # raw features are clamped to the fitted range when the model stores one, and every standardised
+    # feature is clamped to +-z_clip standard deviations.
+    lo = np.asarray(m["range"][0], float) if m.get("range") else None
+    hi = np.asarray(m["range"][1], float) if m.get("range") else None
+    z_clip = float(m.get("z_clip", 5.0))
 
     def fn(f: Dict[str, float]) -> float:
         x = np.array([f.get(n, 0.0) for n in names], float)
-        z = float(((x - mean) / std) @ coef + b)
+        if lo is not None:
+            x = np.clip(x, lo, hi)
+        z = float(np.clip((x - mean) / std, -z_clip, z_clip) @ coef + b)
         return 1.0 / (1.0 + math.exp(-max(-50.0, min(50.0, z))))
 
     return fn

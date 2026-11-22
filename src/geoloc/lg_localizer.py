@@ -66,8 +66,27 @@ SW_FEATURES = ["sw_inliers", "sw_rival", "sw_ratio", "sw_agree", "sw_rank", "sw_
 HYBRID_DEFAULTS = dict(order_low=["satwarp", "lg", "v2"], order_high=["lg", "v2"], alt_split_m=200.0,
                        total_budget_s=25.0, record_all=False,
                        v2_confidence_model="weights/confidence_model.json",
+                       # v2 may answer *alone* only up to this altitude (the range its gate was fitted on);
+                       # above it, v2 needs another branch to agree.  null = no limit (midterm behaviour).
+                       v2_alone_max_alt_m=None,
+                       # v2 alone is vetoed when satwarp found a geometry-valid fit with at least this many
+                       # inliers somewhere else (> max(3 sigma, 25 m) away).  0 = off (midterm behaviour).
+                       contradiction_min_inliers=0,
                        satwarp=dict(mosaic="dataset/reference/mosaic_0p5m.tif", pad=1.5, upscale=2.0,
                                     max_candidates=40, nms_frac=0.2, swin_k=10,
+                                    # below alt_split_m: candidate cap (null = max_candidates) and the weight
+                                    # of the Swin window similarity in the fused re-ranking score (0 = off:
+                                    # dense peaks stay in coarse-score order)
+                                    max_candidates_low=None, rerank_swin_w=0.0,
+                                    # optional learned re-ranking (scripts/retrieval_bench.py --save-model):
+                                    # a logistic model on per-peak features [z_cfog, z_swin, z_local, log_rank];
+                                    # local_top = peaks re-scored with the 1 m CFOG verify tier (~40 ms each)
+                                    rerank_model=None, local_top=0,
+                                    # Swin windows get one slot every window_every candidates (2 = 1:1 interleave)
+                                    window_every=2,
+                                    # extra window-descriptor indexes used as re-ranking features (z_<tag> in the
+                                    # model): [{tag, model, weights, input_size}], built by `prepare`
+                                    extra_desc=[],
                                     confidence_model="weights/confidence_model_satwarp.json",
                                     min_inliers=25, min_ratio=1.5))
 _MIN_TIME = dict(lg=KIT_A["margin_s"] + KIT_A["verification_reserve_s"] + 1.0, satwarp=1.5, v2=1.5)
@@ -75,7 +94,11 @@ _MIN_TIME = dict(lg=KIT_A["margin_s"] + KIT_A["verification_reserve_s"] + 1.0, s
 
 def _logistic(m: Dict[str, Any], f: Dict[str, float]) -> float:
     x = np.array([f.get(n, 0.0) for n in m["features"]], float)
-    z = float(((x - np.asarray(m["mean"])) / np.asarray(m["std"])) @ np.asarray(m["coef"]) + m["intercept"])
+    if m.get("range"):      # clamp raw features to the fitted range (no extrapolation, e.g. altitude)
+        x = np.clip(x, np.asarray(m["range"][0], float), np.asarray(m["range"][1], float))
+    zc = float(m.get("z_clip", 5.0))
+    zs = np.clip((x - np.asarray(m["mean"])) / np.asarray(m["std"]), -zc, zc)
+    z = float(zs @ np.asarray(m["coef"]) + m["intercept"])
     return 1.0 / (1.0 + math.exp(-max(-50.0, min(50.0, z))))
 
 
@@ -131,11 +154,26 @@ class LGLocalizer:
             # the tile LRU only helps nearby consecutive queries; 10 = one query's tiles (RAM, not results)
             self.tiles.memory_tiles = min(getattr(self.tiles, "memory_tiles", 16), self.k)
             s = self.hy["satwarp"]
-            self.satwarp = SatWarp(s["mosaic"], self.engine, pad=float(s["pad"]), upscale=float(s["upscale"]))
+            self.satwarp = SatWarp(s["mosaic"], self.engine, pad=float(s["pad"]), upscale=float(s["upscale"]),
+                                   early_stop=s.get("early_stop"))
             self.sw_gate, self.sw_threshold = _load_gate(s.get("confidence_model"))
+            self.rerank_model = None
+            if s.get("rerank_model") and Path(s["rerank_model"]).exists():
+                self.rerank_model = json.loads(Path(s["rerank_model"]).read_text())
+            elif s.get("rerank_model"):
+                logger.warning("Re-ranking model %s not found: using the fused score.", s["rerank_model"])
+            # extra window-descriptor streams (e.g. DINOv2) for the re-ranking features z_<tag>
+            self.extra_desc: Dict[str, Any] = {}
+            for e in (s.get("extra_desc") or []):
+                from src.geoloc.desc_retriever import DescriptorRetriever
+                from src.geoloc.swin_coarse import SwinCoarse
+                retr = DescriptorRetriever(e["model"], e.get("weights"), int(e.get("input_size", 224)),
+                                           device=self.device)
+                self.extra_desc[e["tag"]] = SwinCoarse(self.map.path, retr, self.tiles, tag=e["tag"])
             # development A/B: a second satwarp on another mosaic, recorded as branch "satwarp_alt"
             self.satwarp_alt = (SatWarp(self.hy["satwarp_alt_mosaic"], self.engine, pad=float(s["pad"]),
-                                        upscale=float(s["upscale"])) if self.hy.get("satwarp_alt_mosaic") else None)
+                                        upscale=float(s["upscale"]), early_stop=s.get("early_stop"))
+                                if self.hy.get("satwarp_alt_mosaic") else None)
             self.total_budget_s = float(self.hy["total_budget_s"])
             v2_gate, v2_th = _load_gate(self.hy["v2_confidence_model"])
             self.dense.confidence_fn = load_confidence_model(self.hy["v2_confidence_model"])
@@ -159,14 +197,18 @@ class LGLocalizer:
                                               max_extent_m=8.0 * max(cam.alt, 100.0))
             return self.swin.rank(ortho, mask, nadir, x0, y0, self._radius(), self.k)
         # dense: CFOG/FFT peaks (same settings as the dense localiser's coarse stage)
-        peaks, cres, cinfo = self.dense.coarse_search(img, cam, x0, y0, gamma)
+        peaks_all, cres, cinfo = self.dense.coarse_search(img, cam, x0, y0, gamma)
+        # With yaw hypotheses the merged list feeds the candidate verifier only; the tile ranking,
+        # v2 and the gates keep the nominal-template list and z they were fitted on.
+        peaks = cinfo.get("nominal_peaks") or peaks_all
         ranked, scores, seen = [], [], set()
         for p in peaks:
             gid = self.tiles.nearest(p["x"], p["y"])
             if gid not in seen and self.tiles.usable(gid):
                 seen.add(gid); ranked.append(gid); scores.append(float(p["score"]))
         return dict(tiles=ranked[:self.k], scores=scores[:self.k], ranking=ranked,
-                    peaks=peaks, cres=cres, z=cinfo.get("z", 0.0))
+                    peaks=peaks, peaks_all=peaks_all, cres=cres, z=cinfo.get("z", 0.0),
+                    timing=cinfo.get("timing", {}))
 
     # ------------------------------------------------------------------
     def localize(self, image_path: Path, meta: Dict[str, Any]) -> Dict[str, Any]:
@@ -192,7 +234,9 @@ class LGLocalizer:
         coarse = self._coarse(img, cam, x0, y0, gamma)
         t_coarse = time.perf_counter() - t0
         diag: Dict[str, Any] = dict(t_coarse=t_coarse, coarse_tiles=coarse["tiles"],
-                                    coarse_scores=coarse["scores"], coarse_ranking=coarse.get("ranking", []))
+                                    coarse_scores=coarse["scores"], coarse_ranking=coarse.get("ranking", []),
+                                    coarse_res=coarse.get("cres"), n_peaks=len(coarse.get("peaks_all") or coarse.get("peaks", [])),
+                                    coarse_timing=coarse.get("timing", {}))
         if not coarse["tiles"] and not coarse.get("peaks"):
             return dict(status="no_match", diag={**diag, "reason": "outside_map"})
         if not self.hybrid:
@@ -237,24 +281,44 @@ class LGLocalizer:
                     dict(ok=False, accept=False, reason="no_tiles", t=0.0)
             elif name in ("satwarp", "satwarp_alt"):
                 sw = self.satwarp if name == "satwarp" else self.satwarp_alt
+                # optional per-branch cap (satwarp.max_time_s) so the later branches keep their minimum time
+                sw_dl = deadline
+                if not record and hy["satwarp"].get("max_time_s"):
+                    sw_dl = min(deadline, now + float(hy["satwarp"]["max_time_s"]))
                 b = self._branch_sw(raw, img, cam, gamma, x0, y0, coarse,
-                                    (now + 30.0) if record else deadline, sw)
+                                    (now + 30.0) if record else sw_dl, sw)
             else:
                 # v2's verification loop stops at time_budget_s after the t0 it is given
                 t0_v2 = (now - t_coarse) if record else (deadline - self.dense.cfg.time_budget_s)
                 b = self._branch_v2(img, cam, gamma, coarse, t0_v2)
             branches[name] = b
         final = next((dict(b, name=n) for n in order for b in [branches.get(n)] if b and b.get("accept")), None)
+        sig = sigma_for(cam.alt / max(self.calib["alt_scale"], 1e-6), cam.fx)
+        R_agree = max(3.0 * sig, 25.0)
+        if final is not None and final["name"] == "v2":
+            # v2 alone: only inside the altitude range its gate was validated on, and not when the
+            # render-and-match verifier found a solid fit somewhere else (the agreement rule below
+            # can still answer with v2 if another branch lands at the same place)
+            demote = hy.get("v2_alone_max_alt_m") is not None and cam.alt > float(hy["v2_alone_max_alt_m"])
+            cmin = int(hy.get("contradiction_min_inliers") or 0)
+            swb = branches.get("satwarp", {})
+            if cmin > 0 and swb.get("ok") and float(swb.get("feats", {}).get("sw_inliers", 0.0)) >= cmin:
+                xa, ya = self.map.lonlat_to_xy(final["lon"], final["lat"])
+                xb, yb = self.map.lonlat_to_xy(swb["lon"], swb["lat"])
+                if math.hypot(xa - xb, ya - yb) > R_agree:
+                    demote = True
+            if demote:
+                diag["v2_demoted"] = True
+                final = None
         if final is None and hy.get("agree"):
             # no gate accepted: two branches whose positions agree within max(3 sigma, 25 m)
             # answer with the higher-priority one (independent methods agreeing)
-            sig = sigma_for(cam.alt / max(self.calib["alt_scale"], 1e-6), cam.fx)
             okb = [n for n in order if branches.get(n, {}).get("ok")]
             for i, a_ in enumerate(okb):
                 xa, ya = self.map.lonlat_to_xy(branches[a_]["lon"], branches[a_]["lat"])
                 for b_ in okb[i + 1:]:
                     xb, yb = self.map.lonlat_to_xy(branches[b_]["lon"], branches[b_]["lat"])
-                    if math.hypot(xa - xb, ya - yb) <= max(3.0 * sig, 25.0):
+                    if math.hypot(xa - xb, ya - yb) <= R_agree:
                         final = dict(branches[a_], name=f"{a_}+{b_}")
                         break
                 if final is not None:
@@ -262,9 +326,10 @@ class LGLocalizer:
         lg = branches.get("lg", {})
         diag.update(kit=lg.get("kit", {}), t_fine=lg.get("t"), t_total=time.perf_counter() - t0,
                     features=lg.get("feats", {}), low_alt=low,
-                    peaks_xy=[(p["x"], p["y"]) for p in coarse.get("peaks", [])],
+                    peaks_xy=[(p["x"], p["y"]) for p in (coarse.get("peaks_all") or coarse.get("peaks", []))],
                     sw_cands_xy=branches.get("satwarp", {}).get("cands_xy", []),
-                    branches={n: {k: v for k, v in b.items() if k not in ("kit", "cands_xy")}
+                    sw_fits=branches.get("satwarp", {}).get("fits", []),
+                    branches={n: {k: v for k, v in b.items() if k not in ("kit", "cands_xy", "fits")}
                               for n, b in branches.items()})
         if final is not None:
             diag["answered_by"] = final["name"]
@@ -308,19 +373,79 @@ class LGLocalizer:
         s = self.hy["satwarp"]
         short = 2.0 * min(cam.cx, cam.cy) * max(cam.alt, 1.0) / cam.fx
         nms = float(s["nms_frac"]) * short
-        dense = [dict(x=p["x"], y=p["y"], score=p["score"], source="dense") for p in coarse.get("peaks", [])]
+        low = cam.alt < float(self.hy["alt_split_m"])
+        dense = [dict(x=p["x"], y=p["y"], score=p["score"], source="dense")
+                 for p in (coarse.get("peaks_all") or coarse.get("peaks", []))]
         sw: List[Dict[str, Any]] = []
-        if int(s["swin_k"]) > 0:
+        w = float(s.get("rerank_swin_w") or 0.0) if low else 0.0
+        model = getattr(self, "rerank_model", None) if low else None
+        if int(s["swin_k"]) > 0 or w > 0 or model is not None:
             ortho, mask, nadir = orthorectify(img, cam, 1.0, rot_extra_deg=gamma,
                                               max_extent_m=8.0 * max(cam.alt, 100.0))
-            sw = self.swin.rank_windows(ortho, mask, nadir, x0, y0, self._radius(), int(s["swin_k"]), nms)
+            qs = self.swin.query_sims(ortho, mask, nadir, x0, y0, self._radius())
+            if int(s["swin_k"]) > 0:
+                sw = self.swin.rank_windows_from(qs, int(s["swin_k"]), nms)
+            if (w > 0 or model is not None) and dense:
+                # re-rank the dense peaks with independent evidence: the Swin similarity of the window at
+                # that place (pre-computed offline) and, optionally, the 1 m CFOG re-score of the top peaks
+                sims = self.swin.point_sims(qs, [(d["x"], d["y"]) for d in dense], 0.5 * float(qs["side"]))
+                fill = float(np.nanmin(sims)) if np.isfinite(sims).any() else 0.0
+                sims = np.where(np.isfinite(sims), sims, fill)
+                cf = np.array([d["score"] for d in dense], float)
+                zf = lambda v: (v - v.mean()) / (v.std() + 1e-9)
+                if model is None:
+                    fused = zf(cf) + w * zf(sims)
+                else:
+                    loc = np.full(len(dense), np.nan)
+                    n_loc = min(int(s.get("local_top") or 0), len(dense))
+                    if n_loc > 0:
+                        for j, sc in enumerate(self._local_rescore(img, cam, gamma, dense[:n_loc], coarse["cres"])):
+                            loc[j] = sc
+                    loc_f = np.where(np.isfinite(loc), loc, np.nanmin(loc) if np.isfinite(loc).any() else 0.0)
+                    feats = {"z_cfog": zf(cf), "z_swin": zf(sims), "z_local": zf(loc_f),
+                             "log_rank": np.log1p(np.arange(len(dense), dtype=float)),
+                             "has_local": np.isfinite(loc).astype(float)}
+                    for tag, sc_ in getattr(self, "extra_desc", {}).items():       # z_<tag>: another descriptor's view
+                        q2 = sc_.query_sims(ortho, mask, nadir, x0, y0, self._radius())
+                        s2 = sc_.point_sims(q2, [(d["x"], d["y"]) for d in dense], 0.5 * float(q2["side"]))
+                        s2 = np.where(np.isfinite(s2), s2, np.nanmin(s2) if np.isfinite(s2).any() else 0.0)
+                        feats[f"z_{tag}"] = zf(s2)
+                    X = np.stack([feats[n] for n in model["features"]], axis=1)
+                    fused = ((X - np.asarray(model["mean"])) / np.asarray(model["std"])) @ np.asarray(model["w"]) + model["b"]
+                    for d, lsc in zip(dense, loc):
+                        if np.isfinite(lsc):
+                            d["local_score"] = float(lsc)
+                for d, si, fu in zip(dense, sims, fused):
+                    d["swin_sim"] = float(si); d["fused"] = float(fu)
+                dense.sort(key=lambda d: -d["fused"])
         merged: List[Dict[str, Any]] = []
-        for i in range(max(len(dense), len(sw))):          # interleave: d0 s0 d1 s1 ...
-            for src in (dense, sw):
-                if i < len(src) and all(math.hypot(src[i]["x"] - m["x"], src[i]["y"] - m["y"]) > nms
-                                        for m in merged):
-                    merged.append(src[i])
-        return merged[: int(s["max_candidates"])]
+        every = max(2, int(s.get("window_every") or 2))   # one Swin window every `every` slots (2 = d0 s0 d1 s1 ...)
+        pi = wi = 0
+        while pi < len(dense) or wi < len(sw):
+            take_window = wi < len(sw) and (pi >= len(dense) or (len(merged) + 1) % every == 0)
+            c = sw[wi] if take_window else dense[pi]
+            if take_window:
+                wi += 1
+            else:
+                pi += 1
+            if all(math.hypot(c["x"] - m["x"], c["y"] - m["y"]) > nms for m in merged):
+                merged.append(c)
+        cap = int(s["max_candidates"])
+        if low and s.get("max_candidates_low"):
+            cap = int(s["max_candidates_low"])
+        return merged[:cap]
+
+    def _local_rescore(self, img, cam, gamma, cands, cres) -> List[float]:
+        """1 m/px CFOG re-score of each candidate position (the v2 verify tier, one small FFT each)."""
+        dc = self.dense.cfg
+        fres = max(dc.fine_min_res, dc.fine_gsd_factor * cam.gsd)
+        temps = self.dense._templates(img, cam, fres, gamma, [0.0], [1.0], dc.n_orient)
+        frad = max(dc.fine_search_m, 2.5 * cres)
+        out = []
+        for c in cands:
+            vp, _ = self.dense._search(temps, fres, c["x"], c["y"], frad, 1, dc.n_orient)
+            out.append(float(vp[0]["score"]) if vp else float("nan"))
+        return out
 
     def _branch_sw(self, raw, img, cam, gamma, x0, y0, coarse, deadline, sw=None) -> Dict[str, Any]:
         t = time.perf_counter()
@@ -334,7 +459,10 @@ class LGLocalizer:
         cv2.setRNGSeed(7)
         r = sw.run(raw, cam, gamma, cands, sig, deadline)
         out = dict(t=time.perf_counter() - t, n_candidates=len(cands), n_verified=r.get("n_verified", 0),
-                   cands_xy=[(c["x"], c["y"], c.get("source", "dense")) for c in cands])
+                   early_stop=bool(r.get("early_stop", False)),
+                   cands_xy=[(c["x"], c["y"], c.get("source", "dense"), c.get("score"), c.get("swin_sim"),
+                              c.get("fused")) for c in cands],
+                   fits=r.get("fits", []))
         if not r.get("ok"):
             return dict(out, ok=False, accept=False, reason=r.get("reason", "no_fit"))
         lon, lat = self.map.xy_to_lonlat(r["x"], r["y"])
@@ -359,7 +487,9 @@ class LGLocalizer:
         t = time.perf_counter()
         if not coarse.get("peaks"):
             return dict(ok=False, accept=False, reason="no_peaks", t=0.0)
-        res = self.dense.refine(img, cam, gamma, coarse["peaks"], coarse["cres"], coarse["z"], t0_v2)
+        # v2 sees the same list length its gate was fitted on (the deeper low-altitude list is for satwarp)
+        peaks = coarse["peaks"][: int(self.dense.cfg.n_coarse_peaks)]
+        res = self.dense.refine(img, cam, gamma, peaks, coarse["cres"], coarse["z"], t0_v2)
         out = dict(t=time.perf_counter() - t)
         if not math.isfinite(res.lat):
             return dict(out, ok=False, accept=False, reason=res.diag.get("reason", "no_fit"))
