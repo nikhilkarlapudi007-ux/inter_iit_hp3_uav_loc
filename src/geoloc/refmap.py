@@ -205,7 +205,10 @@ class ReferenceMap:
         if hasattr(self, "_cache"):
             return
         self._cache = {}
-        for js in sorted(self.path.parent.glob(self.path.stem + "_cfog_*.json")):
+        # CFOG caches (*_cfog_*) and, v5, MIND caches (*_mind_*): keyed by (resolution, channels);
+        # the channel count tells them apart (CFOG 9, MIND 6)
+        for js in sorted(list(self.path.parent.glob(self.path.stem + "_cfog_*.json"))
+                         + list(self.path.parent.glob(self.path.stem + "_mind_*.json"))):
             meta = json.loads(js.read_text())
             arr = np.load(js.with_suffix(".npy"), mmap_mode="r")
             self._cache[(round(meta["resolution"], 6), meta["n_orient"])] = (meta, arr)
@@ -264,13 +267,14 @@ def build_overviews(mosaic_path: Path | str, factors=(2, 4, 8, 16, 32)) -> list:
 
 
 def build_feature_cache(mosaic_path: Path | str, res: float = 2.0, n_orient: int = 9,
-                        block: int = 4096, overlap: int = 96) -> Path:
+                        block: int = 4096, overlap: int = 96, desc: str = "cfog") -> Path:
     """
     Pre-compute CFOG descriptors of the whole mosaic at ``res`` m/px and store
     them as a (K, H, W) uint8 ``.npy`` memmap next to the mosaic.  Removes the
     dominant online cost (map descriptor computation over the 10 km window).
     """
-    from src.geoloc.features import cfog
+    from src.geoloc.features import dense_descriptor
+    cfog = dense_descriptor(desc)                   # v5: desc = "mind" builds a MIND cache
 
     rm = ReferenceMap(mosaic_path)
     meta = json.loads(Path(mosaic_path).with_suffix(".json").read_text())
@@ -279,7 +283,7 @@ def build_feature_cache(mosaic_path: Path | str, res: float = 2.0, n_orient: int
     H = int(math.ceil((T - B) / res))
     stem = Path(mosaic_path).with_suffix("")
     tag = f"{res:g}m_{n_orient}"
-    npy = Path(f"{stem}_cfog_{tag}.npy")
+    npy = Path(f"{stem}_{desc}_{tag}.npy")
     arr = np.lib.format.open_memmap(str(npy), mode="w+", dtype=np.uint8, shape=(n_orient, H, W))
     for r0 in range(0, H, block):
         for c0 in range(0, W, block):
@@ -303,7 +307,7 @@ def build_feature_cache(mosaic_path: Path | str, res: float = 2.0, n_orient: int
         logger.info("Feature cache %s: row %d / %d", tag, min(r0 + block, H), H)
     arr.flush()
     del arr
-    Path(f"{stem}_cfog_{tag}.json").write_text(json.dumps(
+    Path(f"{stem}_{desc}_{tag}.json").write_text(json.dumps(
         {"resolution": res, "n_orient": n_orient, "origin": [L, T], "shape": [n_orient, H, W]}, indent=2))
     rm.close()
     return npy

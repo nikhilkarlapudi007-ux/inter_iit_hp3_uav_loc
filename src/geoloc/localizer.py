@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from src.geoloc.features import cfog
+from src.geoloc.features import cfog, dense_descriptor
 from src.geoloc.geometry import CameraFrame, nadir_ray_ok, orthorectify, to_uint8_robust, undistort
 from src.geoloc.matcher import MapSpectrum, correlate, fast_shape, find_peaks, release, robust_z, subpixel_peak
 from src.geoloc.refmap import ReferenceMap
@@ -47,6 +47,7 @@ class LocalizerConfig:
     coarse_yaw_offsets_low: Sequence[float] = ()   # non-empty: yaw hypotheses below coarse_yaw_footprint_m (else coarse_yaw_offsets)
     coarse_yaw_footprint_m: float = 0.0    # footprint below which coarse_yaw_offsets_low applies (0 = low_footprint_m)
     coarse_n_orient: int = 9
+    coarse_descriptor: str = "cfog"      # v5: "mind" = MIND self-similarity (coarse_n_orient = 6 channels)
     coarse_snap_to_cache: bool = False     # hybrid enables it (see coarse_search)
     cache_snap_finer: float = 1.25         # use a finer cache if the template grows by at most this factor
     cache_snap_coarser: float = 1.6        # use a coarser cache if the template shrinks by at most this factor
@@ -100,20 +101,20 @@ class DenseLocalizer:
         self.confidence_fn = confidence_fn or default_confidence
 
     # ------------------------------------------------------------------
-    def _templates(self, img, cam, res, gamma, yaw_offsets, alt_scales, n_orient):
+    def _templates(self, img, cam, res, gamma, yaw_offsets, alt_scales, n_orient, desc: str = "cfog"):
         out = []
         for yo in yaw_offsets:
             for asc in alt_scales:
                 ortho, mask, nadir = orthorectify(img, cam, res, yaw_offset_deg=yo, alt_scale=asc,
                                                   rot_extra_deg=gamma,
                                                   max_extent_m=8.0 * max(cam.alt, 100.0))
-                f, v = cfog(ortho, mask, n_orient=n_orient)
+                f, v = dense_descriptor(desc)(ortho, mask, n_orient=n_orient)
                 if v.sum() < 50:
                     continue
                 out.append(dict(yaw_off=yo, alt_scale=asc, feat=f, valid=v, nadir=nadir))
         return out
 
-    def _search(self, temps, res, cx, cy, radius, n_peaks, n_orient):
+    def _search(self, temps, res, cx, cy, radius, n_peaks, n_orient, desc: str = "cfog"):
         """
         Correlate every template hypothesis against the map window that lets
         the nadir point move anywhere within ``radius`` of (cx, cy).
@@ -154,7 +155,7 @@ class DenseLocalizer:
                     mfeat, mv, (xl, yt) = self.map.read_features(tcx, tcy, half, half, res, n_orient)
                 else:
                     mimg, mvalid, (xl, yt) = self.map.read(tcx, tcy, half, half, res)
-                    mfeat, mv = (cfog(mimg, mvalid.astype(np.uint8), n_orient=n_orient, erode_px=1)
+                    mfeat, mv = (dense_descriptor(desc)(mimg, mvalid.astype(np.uint8), n_orient=n_orient, erode_px=1)
                                  if mvalid.mean() >= 0.02 else (None, mvalid))
                     del mimg
                 timing["t_read"] += time.perf_counter() - t_r
@@ -261,9 +262,10 @@ class DenseLocalizer:
             yaw_offs = cfg.coarse_yaw_offsets_low
         t_t = time.perf_counter()
         temps = self._templates(img, cam, cres, gamma, yaw_offs, cfg.coarse_alt_scales,
-                                cfg.coarse_n_orient)
+                                cfg.coarse_n_orient, cfg.coarse_descriptor)
         t_t = time.perf_counter() - t_t
-        coarse, cinfo = self._search(temps, cres, x0, y0, radius, n_peaks, cfg.coarse_n_orient)
+        coarse, cinfo = self._search(temps, cres, x0, y0, radius, n_peaks, cfg.coarse_n_orient,
+                                     cfg.coarse_descriptor)
         cinfo.setdefault("timing", {})["t_templates"] = t_t
         release()        # the coarse FFT working set (~1 GB on GPU) is not needed after this
         return coarse, cres, cinfo

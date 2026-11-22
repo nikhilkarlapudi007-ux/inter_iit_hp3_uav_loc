@@ -1,6 +1,6 @@
 # v5 experiments: log
 
-Started 23 Nov 2026, about 01:30. This file is the running record of what was done, in order, and why. Results go to `docs/V5_RESULTS.md`, raw outputs to `dump/v5/`.
+Started 23 Nov 2026, about 01:20. This file is the running record of what was done, in order, and why. Results go to `docs/V5_RESULTS.md`, raw outputs to `dump/v5/`.
 
 ## Ground rules
 
@@ -30,7 +30,7 @@ The declined frames got candidates as close to the truth as the accepted ones (m
 
 ## Log
 
-### Setup (01:30–01:50)
+### Setup
 - Renamed branch `final-dev` to `pipeline-v3`. Committed v3 and v4 with the backup folder, tagged `v4-baseline`.
 - Added `weights/convnext_tiny_timm.pth` to `.gitignore`: unused by v4 and over GitHub's 100 MB limit.
 - Downloaded the MINIMA weights from https://github.com/LSXI7/storage/releases/tag/MINIMA into `weights/v5/` (gitignored):
@@ -39,7 +39,7 @@ The declined frames got candidates as close to the truth as the accepted ones (m
 - Cloned https://github.com/OnderT/XoFTR (commit `e0fbea4`) into `third_party/XoFTR` (gitignored).
 - Installed `einops` and `yacs` into the `hp3_gpu` environment.
 
-### Step 1: fine-matcher comparison (started 01:55)
+### Step 1: fine-matcher comparison
 - **New `src/geoloc/dense_match.py`:** `DenseMatcher` wraps LoFTR (kornia implementation) and XoFTR, both with MINIMA multimodal weights.
   - Images are upscaled 2×, like the SuperPoint path, and sized to a multiple of 8.
   - Matches are kept only inside the eroded valid masks.
@@ -50,14 +50,60 @@ The declined frames got candidates as close to the truth as the accepted ones (m
   - 50 below 200 m that v4 answered correctly;
   - 20 at 200 m and above that v4 answered correctly.
 - Output: `dump/v5/matcher_probe.jsonl`, log `dump/v5/matcher_probe.log`.
-- 02:00: the first pass crashed in `_fit`, which still used the candidate position from the old function body (`cx`/`cy`). Fixed by taking them from the result dict, then restarted.
-- 02:20: the first full pass gave almost no dense matches (median 0–2). Cause: the 2× upscale copied from the SuperPoint path. LoFTR and XoFTR expect images near their training resolution; on one frame the raw matches fell from 134/177 at 1× to 56/13 at 2×. The SuperPoint + LightGlue results of that pass are valid (`dump/v5/matcher_probe_up2.jsonl`).
-- 02:25: dense matchers re-run at 1.0× and 1.5× (`dump/v5/matcher_probe_dense.jsonl`, log `dump/v5/matcher_probe_dense.log`).
+- The first pass crashed in `_fit`, which still used the candidate position from the old function body (`cx`/`cy`). Fixed by taking them from the result dict, then restarted.
+- The first full pass gave almost no dense matches (median 0–2). Cause: the 2× upscale copied from the SuperPoint path. LoFTR and XoFTR expect images near their training resolution; on one frame the raw matches fell from 134/177 at 1× to 56/13 at 2×. The SuperPoint + LightGlue results of that pass are valid (`dump/v5/matcher_probe_up2.jsonl`).
+- Dense matchers re-run at 1.0× and 1.5× (`dump/v5/matcher_probe_dense.jsonl`, log `dump/v5/matcher_probe_dense.log`).
 
-### Step 3: result and decision (02:45)
+### Step 3: result and decision (about 02:00)
 Full table: `dump/v5/matcher_probe_report.md`. Summary: `docs/V5_RESULTS.md` §1.
 - **MINIMA-LoFTR and MINIMA-XoFTR are much weaker than SuperPoint + LightGlue here.** At the true candidate below 200 m, on frames v4 answers, they find a median of 3–4 inliers against 64. On the declined frames the median is 0. They work only at 200 m and above, where v4 already answers every frame.
 - **As a fallback after LightGlue declines, the best recovers 2 of 88 declined frames.** Not worth 0.12–0.25 s per check.
 - **Turning off LightGlue's early exit helps:** 12 of 88 declined frames accepted at T = 25 (3 with it on), 16 at T = 20, and none of the 264 wrong candidates passes.
 - **Decision:** no new matcher in v5. Step 4 keeps the early exit off and the tile-ranking fix, and adds an optional re-check at shifted centres when satwarp declines.
 - **Not tried: MINIMA-RoMa.** It is a much larger model (DINOv2-L backbone), likely does not fit the 4 GB laptop GPU, and would take seconds per check on the Orin.
+
+### Step 4: code changes (commit `1603af8`)
+All three are config keys whose defaults keep v4 behaviour; `configs/pipeline_config_v5.yaml` turns them on.
+1. **`hybrid.lightglue_depth_confidence: -1`:** LightGlue's early exit is turned off. The matcher is shared by satwarp and the LightGlue tile branch.
+2. **`hybrid.lg_tile_source: verifier_order`:** LightGlue's 10 tiles are ranked from the satwarp candidate list (re-ranked, yaw-merged) instead of the nominal CFOG peaks (`LGLocalizer._retile_from_candidates`).
+   - Tile score is the candidate's CFOG score; window candidates get the lowest dense score.
+   - These scores feed the LightGlue gate features `coarse_tile_rank`, `coarse_tile_s1` and `coarse_tile_ratio`, so the gate must be refitted (step 6).
+3. **`hybrid.satwarp.rescue: {top: 3, step_m: 4, max_time_s: 2.5}`:** when satwarp's decision fails the rule (at least 25 inliers and at least 1.5 × the rival), the 3 strongest fits are re-checked at 4 centres shifted by ±4 m, and the decision is taken again over all fits (`SatWarp.rescue`).
+   - The pre-rescue decision is recorded (`satwarp__sw_pre_*`), so one run evaluates the rescue on and off.
+   - The rescue gets its own 2.5 s cap, outside satwarp's 12 s cap.
+
+`dev_benchmark.py` also records `gt_tile_rank_nominal`, the true tile's rank in the v4 order.
+
+A 3-frame smoke test passed: on one frame the true tile moved from rank 3 to rank 0.
+
+### Step 5: Set A record-all run (started 02:13)
+`scripts/run_bench_resume.sh dump/v5/v5_A.csv dump/v5/v5_A.log --config configs/pipeline_config_v5.yaml --start 0 --every 2 --seed 7 --set hybrid.record_all=true`
+- Every branch runs on every frame, without the satwarp cap.
+- About 22 s per frame, so about 1.5 h.
+
+### Steps 6–8 and 9: queued (`scripts/run_v5_queue.sh`, log `dump/v5/queue.log`)
+The queue is resumable and runs one GPU job at a time.
+1. Waits for Set A.
+2. `scripts/fit_gates_v5.py --write`:
+   - refits the LightGlue gate into `weights/confidence_model_dense_lg_v5.json`, with the calibrate_confidence protocol and feature ranges attached;
+   - simulates the cascade on Set A with out-of-fold gate decisions (rescue on and off × gate v3 and v5);
+   - writes `dump/v5/fit_gates_A.txt`;
+   - points `configs/pipeline_config_v5.yaml` at the v5 gate.
+3. Set B with the v5 config: production cascade, frozen gates, nothing tuned. Reports go to `dump/v5/stage_report_B.md`, `dump/v5/compare_B_v4_v5.md` and `dump/v5/fit_gates_B_eval.txt`.
+4. Step 9, MIND coarse records for Set A and Set B below 200 m, nominal template only, same offsets as the CFOG records `dump/coarse_A/B.full.jsonl`. Then `scripts/compare_coarse_desc.py` writes `dump/v5/coarse_cfog_vs_mind.md`.
+
+### Step 9: second dense descriptor, MIND (code ready)
+- **`src/geoloc/features.py mind()`:** MIND (Heinrich et al. 2012), a self-similarity descriptor built for multimodal registration. It uses 6 offsets, the same local contrast normalisation as CFOG, per-pixel L2 normalisation, and the same output convention.
+  - Sanity check on a map block: correlation 0.87 at a 1-pixel shift, 0.38 at a 20-pixel shift.
+  - 4.2 s per 8 × 8 km block on the CPU.
+- **`localizer.py`:** new key `coarse_descriptor` (default `"cfog"`), used only in the coarse search.
+- **`refmap.py`:** `build_feature_cache(desc="mind")`; the cache loader also finds `*_mind_*` files. The channel count (CFOG 9, MIND 6) identifies the descriptor.
+- **Cache:** `dataset/reference_v3/mosaic_1m_mind_2m_6.npy`, 1.3 GB, built from that folder's 1 m mosaic in 67 s on the CPU. That mosaic has the same grid as `dataset/reference/`.
+  - A first build was written next to `dataset/reference/mosaic_1m.tif` and deleted again. `dataset/reference/` stays as the midterm left it.
+  - `configs/dev_coarse_mind.yaml` points at `dataset/reference_v3/`.
+- **Config:** `configs/dev_coarse_mind.yaml` is `pipeline_config_v3.yaml` with the MIND coarse descriptor, used for recording only.
+
+### Housekeeping (02:20)
+- The queue was restarted after its script was edited, because bash reads scripts while running them.
+- A stray duplicate queue (PID 24080) and a stale wait loop from step 1 were stopped.
+- Running: the Set A job (PIDs 21604, 12224, 20676) and the queue (PID 5912).

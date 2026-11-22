@@ -98,3 +98,58 @@ def cfog(
     inv[~valid] = 0.0
     feat *= inv[None]
     return feat, valid
+
+
+_MIND_OFFSETS = [(1, 0), (0, 1), (1, 1), (1, -1), (2, 0), (0, 2), (2, 2), (2, -2)]
+
+
+def mind(
+    img: np.ndarray,
+    mask: np.ndarray | None = None,
+    n_orient: int = 6,
+    spatial_sigma: float = 1.0,
+    erode_px: int = 3,
+    norm_sigma: float = 12.0,
+    **_unused,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    v5: MIND (modality independent neighbourhood descriptor, Heinrich et al. 2012), a self-similarity
+    descriptor for multimodal registration.  Channel k = exp(-D_k / V): D_k = Gaussian-weighted squared
+    difference between the image and itself shifted by offset k, V = mean of D_k over the channels
+    (local variance estimate).  Same interface and output convention as ``cfog`` (K x H x W float32,
+    per-pixel L2-normalised, zero where invalid; ``n_orient`` = number of offsets, <= 8).
+    """
+    img = np.ascontiguousarray(img, dtype=np.float32)
+    H, W = img.shape
+    m = np.ones((H, W), np.float32) if mask is None else (mask > 0).astype(np.float32)
+    if m.min() == 0:
+        img = _fill_invalid(img, m)
+    mu = _smooth_large(img, norm_sigma)                      # same local contrast normalisation as cfog
+    d = img - mu
+    sd = np.sqrt(np.maximum(_smooth_large(d * d, norm_sigma), 1e-6))
+    img = d / (sd + 0.1 * float(np.median(sd[::4, ::4])) + 1e-6)
+    pad = 2
+    P = cv2.copyMakeBorder(img, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+    K = int(n_orient)
+    D = np.empty((K, H, W), np.float32)
+    for k, (dx, dy) in enumerate(_MIND_OFFSETS[:K]):
+        sh = P[pad + dy:pad + dy + H, pad + dx:pad + dx + W]
+        diff = (img - sh) ** 2
+        D[k] = cv2.GaussianBlur(diff, (0, 0), spatial_sigma)
+    V = D.mean(axis=0)
+    V = V + 0.1 * float(np.median(V[::4, ::4])) + 1e-6
+    feat = np.exp(-D / V[None])
+    feat /= feat.max(axis=0, keepdims=True) + 1e-9
+    nrm = np.sqrt((feat * feat).sum(axis=0)) + 1e-9
+    feat /= nrm[None]
+    if erode_px > 0 and m.min() == 0:
+        valid = cv2.erode(m, np.ones((2 * erode_px + 1, 2 * erode_px + 1), np.uint8)) > 0
+    else:
+        valid = m > 0
+    feat[:, ~valid] = 0.0
+    return feat.astype(np.float32), valid
+
+
+def dense_descriptor(name: str):
+    """v5: descriptor function by name ('cfog' default, 'mind')."""
+    return {"cfog": cfog, "mind": mind}[name]
