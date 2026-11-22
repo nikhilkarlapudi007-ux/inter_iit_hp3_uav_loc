@@ -153,3 +153,18 @@ Mean coarse time: CFOG 2.84 s, MIND 1.99 s (MIND has 6 channels, CFOG 9). Frames
 - the satwarp 12 s cap counts from the start of the candidate list, so the MIND search (about 2 s) is inside it and LightGlue keeps its time (as in v4, where the list was built inside the satwarp branch);
 - LightGlue's tiles skip the MIND candidates (its gate was fitted without them);
 - the MIND cache is registered on the map at start-up, with a grid check against the CFOG cache.
+
+## 5. Set B with the rescue after LightGlue (v5b, step 7b, 23 Nov 2026)
+
+Run: `dump/v5/v5b_B.csv`, 04:26–05:13, `configs/pipeline_config_v5.yaml` with `rescue.after: "lg"` (commit `f1d52b8`). Reports: `dump/v5/compare_B_v4_v5b.md`, `compare_B_v5_v5b.md`, `stage_report_B_v5b.md`.
+
+| Run (Set B, 250 frames) | Points / 2500 | Answered | ≤ 1 σ | Wrong | Mean / p95 / max time |
+|---|---|---|---|---|---|
+| v4 | 1852 (74.1 %) | 186 | 184 | 0 | 11.4 / 22.4 / 23.8 s |
+| v5 (rescue right after satwarp) | 1958 (78.3 %) | 197 | 194 | 0 | 10.5 / 21.0 / 22.9 s |
+| **v5b (rescue after LightGlue)** | **2038 (81.5 %)** | 205 | 202 | **0** | 11.2 / 23.7 / 25.1 s |
+
+Below 200 m (161 frames): v4 962, v5 1072, **v5b 1152** / 1610. Points lost to pinpointing 448 → 338 → 258; lost to retrieval 200 in all three (coarse unchanged). Frames with the truth verified but not answered: 44 → 33 → 25.
+
+- v5 → v5b: 8 frames improved, 0 worsened (+80). LightGlue answers 9 frames alone + 2 with satwarp agreement (v5: 2; v4: 7).
+- **Timing:** one frame (350 m) took 25.12 s: satwarp to its cap, then LightGlue, then the rescue, then v2 overran its remaining 5 s by 0.1 s. v4 and v5 had none over 25 s. Not tuned on Set B; noted for the final config (the rescue could leave v2 more than its 1.5 s minimum).

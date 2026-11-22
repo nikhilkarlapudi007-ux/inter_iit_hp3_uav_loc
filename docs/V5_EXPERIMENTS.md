@@ -137,3 +137,8 @@ The queue is resumable and runs one GPU job at a time.
 - Code: `hybrid.mind_coarse` in `lg_localizer.py` (`_sw_candidates`, cache registration in `__init__`, satwarp cap anchored before the candidate list, LightGlue tiles skip MIND candidates), `t_mind` recorded by `dev_benchmark.py`. Off unless the key is set.
 - Config: `configs/pipeline_config_v5m.yaml` = v5 (with the rescue after LightGlue) + `mind_coarse`.
 - Queue `scripts/run_v5m_queue.sh` (log `dump/v5/queue_v5m.log`): waits for v5b Set B and writes its reports, v5m smoke (4 frames), v5m Set A (production, fit-set check), v5m Set B (confirmation), reports `dump/v5/compare_B_v4_v5m.md`, `compare_B_v5b_v5m.md`, `stage_report_B_v5m.md`.
+
+### Step 7b done (05:13)
+- v5b Set B: 2038 / 2500, 0 wrong (v5 1958, v4 1852). 8 frames improved over v5, 0 worsened. `docs/V5_RESULTS.md` §5.
+- One frame at 25.12 s (v2 overran after the deferred rescue); noted, not tuned.
+- v5m smoke test ok (05:14, 3 frames, `dump/v5/smoke_v5m.log`); v5m Set A started 05:14.
