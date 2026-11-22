@@ -221,6 +221,7 @@ class SatWarp:
         teammate's ``decide``: best inliers among geometry-OK fits, agreeing fits within
         max(3 sigma, 25 m) averaged, rival = best inlier count farther away."""
         t0 = time.perf_counter()
+        self._last = (None, [])       # a rescue must never see the previous frame's query
         q = self.prepare_query(raw, cam, gamma_deg)
         if q is None:
             return dict(ok=False, reason="warp_failed", n_verified=0, t=time.perf_counter() - t0)

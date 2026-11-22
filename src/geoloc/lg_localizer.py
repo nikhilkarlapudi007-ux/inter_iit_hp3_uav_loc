@@ -37,6 +37,7 @@ import numpy as np
 from src.geoloc import lg_fine  # noqa: F401  (sets up kit import paths / TORCH_HOME)
 from src.geoloc.geometry import CameraFrame, nadir_ray_ok, orthorectify, to_uint8_robust, undistort
 from src.geoloc.localizer import DenseLocalizer, LocalizerConfig, _tilt_deg, load_confidence_model
+from src.geoloc.matcher import release
 from src.geoloc.refmap import ReferenceMap
 from src.scoring import sigma_for
 
@@ -161,6 +162,20 @@ class LGLocalizer:
             # matcher is shared by satwarp and the kit LightGlue branch.  None = library default (v4).
             if self.hy.get("lightglue_depth_confidence") is not None:
                 self.engine.matcher.conf.depth_confidence = float(self.hy["lightglue_depth_confidence"])
+            # v5 step 10: MIND coarse peaks interleaved into the satwarp list below alt_split_m (off unless
+            # hybrid.mind_coarse is set).  The MIND cache is registered on the map by (resolution, channels):
+            # it must be on the same grid as the CFOG cache (checked here).
+            mc = self.hy.get("mind_coarse")
+            if mc:
+                js = Path(mc["cache"])
+                meta = json.loads(js.read_text())
+                self.map._load_cache()
+                ref = next((m for (r, k), (m, _) in self.map._cache.items() if abs(r - meta["resolution"]) < 1e-6), None)
+                if ref is None or list(ref["origin"]) != list(meta["origin"]) or list(ref["shape"][1:]) != list(meta["shape"][1:]):
+                    raise ValueError(f"MIND cache {js} is not on the CFOG cache grid")
+                self.map._cache[(round(meta["resolution"], 6), int(meta["n_orient"]))] = (
+                    meta, np.load(js.with_suffix(".npy"), mmap_mode="r"))
+                self.mind_n = int(meta["n_orient"]); self.mind_res = float(meta["resolution"])
             self.rerank_model = None
             if s.get("rerank_model") and Path(s["rerank_model"]).exists():
                 self.rerank_model = json.loads(Path(s["rerank_model"]).read_text())
@@ -266,6 +281,10 @@ class LGLocalizer:
         deadline = t0 + self.total_budget_s
         t_coarse = diag["t_coarse"]
         branches: Dict[str, Dict[str, Any]] = {}
+        self._sw_pending = None          # never carry a deferred rescue over from the previous frame
+        # with hybrid.mind_coarse the satwarp cap counts from here, so it covers the candidate list (incl. the
+        # MIND search) as in v4, where the list was built inside the satwarp branch
+        t_sw_anchor = time.perf_counter() if hy.get("mind_coarse") else None
         if hy.get("lg_tile_source", "nominal") == "verifier_order":
             # v5: rank the LightGlue tiles from the list the satwarp verifier sees (re-ranked, yaw-merged)
             # instead of the nominal CFOG order (docs/V5_EXPERIMENTS.md, step 4)
@@ -274,7 +293,12 @@ class LGLocalizer:
             self._retile_from_candidates(coarse)
             diag.update(coarse_ranking=coarse["ranking"], coarse_scores=coarse["scores"],
                         coarse_ranking_nominal=coarse.get("ranking_nominal", []))
-        run_order = ["lg", "satwarp", "v2"] if record else order
+        run_order = ["lg", "satwarp", "v2"] if record else list(order)
+        rescue_after = str((hy["satwarp"].get("rescue") or {}).get("after", "satwarp"))
+        defer = (not record and rescue_after == "lg" and "satwarp" in run_order and "lg" in run_order
+                 and run_order.index("satwarp") < run_order.index("lg"))
+        if defer:       # v5 step 7b: satwarp -> lg -> satwarp rescue -> v2
+            run_order.insert(run_order.index("lg") + 1, "sw_rescue")
         if record and self.satwarp_alt is not None:
             run_order.append("satwarp_alt")
         if record and hy.get("record_branches"):          # dev: record a subset only
@@ -284,6 +308,18 @@ class LGLocalizer:
             if not record:
                 if any(branches.get(n, {}).get("accept") for n in order):
                     break
+                if name == "sw_rescue":
+                    # needs a pending rescue and time for it before v2's minimum
+                    rdl = deadline - _MIN_TIME["v2"]
+                    if rdl - now > 0.3:
+                        b = self._branch_sw_rescue(rdl)
+                        if b is not None:
+                            b["rescue_after_lg"] = True
+                            branches["satwarp"] = b
+                    else:
+                        self._sw_pending = None
+                        diag["sw_rescue_no_time"] = True
+                    continue
                 if deadline - now < _MIN_TIME[name]:
                     branches[name] = dict(ok=False, accept=False, reason="no_time", t=0.0)
                     continue
@@ -296,10 +332,11 @@ class LGLocalizer:
                 # optional per-branch cap (satwarp.max_time_s) so the later branches keep their minimum time
                 sw_dl = deadline
                 if not record and hy["satwarp"].get("max_time_s"):
-                    sw_dl = min(deadline, now + float(hy["satwarp"]["max_time_s"]))
+                    sw_dl = min(deadline, (t_sw_anchor or now) + float(hy["satwarp"]["max_time_s"]))
                 b = self._branch_sw(raw, img, cam, gamma, x0, y0, coarse,
                                     (now + 30.0) if record else sw_dl, sw,
-                                    rescue_deadline=(now + 60.0) if record else deadline - _MIN_TIME["v2"])
+                                    rescue_deadline=(now + 60.0) if record else deadline - _MIN_TIME["v2"],
+                                    defer_rescue=defer and name == "satwarp")
             else:
                 # v2's verification loop stops at time_budget_s after the t0 it is given
                 t0_v2 = (now - t_coarse) if record else (deadline - self.dense.cfg.time_budget_s)
@@ -337,6 +374,8 @@ class LGLocalizer:
                 if final is not None:
                     break
         lg = branches.get("lg", {})
+        if "t_mind" in coarse:
+            diag["t_mind"] = coarse["t_mind"]
         diag.update(kit=lg.get("kit", {}), t_fine=lg.get("t"), t_total=time.perf_counter() - t0,
                     features=lg.get("feats", {}), low_alt=low,
                     peaks_xy=[(p["x"], p["y"]) for p in (coarse.get("peaks_all") or coarse.get("peaks", []))],
@@ -360,6 +399,8 @@ class LGLocalizer:
         floor = min(dense_sc) if dense_sc else 0.0
         ranked, scores, seen = [], [], set()
         for c in cands:
+            if c.get("source") == "mind":
+                continue        # v5 step 10: MIND candidates feed satwarp only (the LightGlue gate was fitted without them)
             gid = self.tiles.nearest(c["x"], c["y"])
             if gid not in seen and self.tiles.usable(gid):
                 seen.add(gid); ranked.append(gid)
@@ -463,7 +504,28 @@ class LGLocalizer:
         cap = int(s["max_candidates"])
         if low and s.get("max_candidates_low"):
             cap = int(s["max_candidates_low"])
-        return merged[:cap]
+        merged = merged[:cap]
+        mc = self.hy.get("mind_coarse")
+        if mc and low and abs(float(coarse["cres"]) - self.mind_res) < 1e-6:
+            # v5 step 10: MIND nominal-template peaks, interleaved 1:1 with the list above (MIND first),
+            # same NMS, same length cap (rule chosen on Set A: scripts/mind_merge_study.py)
+            t = time.perf_counter()
+            temps = self.dense._templates(img, cam, self.mind_res, gamma, [0.0], [1.0], self.mind_n, "mind")
+            mp, _ = self.dense._search(temps, self.mind_res, x0, y0, self._radius(), int(mc.get("n_peaks", 300)),
+                                       self.mind_n, "mind")
+            release()
+            mind = [dict(x=p["x"], y=p["y"], score=None, mind_score=float(p["score"]), source="mind") for p in mp]
+            out: List[Dict[str, Any]] = []
+            lists, pos = (mind, merged), [0, 0]
+            while len(out) < cap and any(pos[k] < len(lists[k]) for k in (0, 1)):
+                for k in (0, 1):                      # one new candidate from each list per round, MIND first
+                    while pos[k] < len(lists[k]):
+                        c = lists[k][pos[k]]; pos[k] += 1
+                        if all(math.hypot(c["x"] - m["x"], c["y"] - m["y"]) > nms for m in out):
+                            out.append(c); break
+            merged = out[:cap]
+            coarse["t_mind"] = time.perf_counter() - t
+        return merged
 
     def _local_rescore(self, img, cam, gamma, cands, cres) -> List[float]:
         """1 m/px CFOG re-score of each candidate position (the v2 verify tier, one small FFT each)."""
@@ -478,7 +540,7 @@ class LGLocalizer:
         return out
 
     def _branch_sw(self, raw, img, cam, gamma, x0, y0, coarse, deadline, sw=None,
-                   rescue_deadline: Optional[float] = None) -> Dict[str, Any]:
+                   rescue_deadline: Optional[float] = None, defer_rescue: bool = False) -> Dict[str, Any]:
         t = time.perf_counter()
         sw = sw or self.satwarp
         if "_sw_cands" not in coarse:          # shared by satwarp / satwarp_alt
@@ -490,18 +552,46 @@ class LGLocalizer:
         cv2.setRNGSeed(7)
         r = sw.run(raw, cam, gamma, cands, sig, deadline)
         s = self.hy["satwarp"]
-        rule = lambda d: bool(d.get("ok")) and d["inliers"] >= s["min_inliers"] and d["inliers"] >= s["min_ratio"] * d["rival"]
         pre = dict(r)
         rs = s.get("rescue")
         rescued = None
-        if rs and self.sw_gate is None and not rule(r):
-            # v5: re-verify the strongest candidates at shifted centres (SatWarp.rescue), own time cap
-            rdl = min(rescue_deadline or deadline, time.perf_counter() + float(rs.get("max_time_s", 2.5)))
-            rescued = sw.rescue(cands, sig, rdl, top=int(rs.get("top", 3)), step_m=float(rs.get("step_m", 4.0)))
-            if rescued.get("ok"):
-                r = dict(r, **{k: v for k, v in rescued.items() if k not in ("t", "n_extra", "extra_fits")})
-                r["ok"] = True
-        out = dict(t=time.perf_counter() - t, n_candidates=len(cands), n_verified=r.get("n_verified", 0),
+        self._sw_pending = None
+        if rs and self.sw_gate is None and not self._sw_rule(r):
+            if defer_rescue:
+                # v5: the rescue runs later in the cascade (hybrid.satwarp.rescue.after = "lg"), see _branch_sw_rescue
+                self._sw_pending = dict(sw=sw, cands=cands, sig=sig, pre=pre, cam=cam, t=time.perf_counter() - t)
+            else:
+                # v5: re-verify the strongest candidates at shifted centres (SatWarp.rescue), own time cap
+                rdl = min(rescue_deadline or deadline, time.perf_counter() + float(rs.get("max_time_s", 2.5)))
+                rescued = sw.rescue(cands, sig, rdl, top=int(rs.get("top", 3)), step_m=float(rs.get("step_m", 4.0)))
+        return self._sw_finish(pre, rescued, cands, cam, time.perf_counter() - t)
+
+    def _sw_rule(self, d) -> bool:
+        s = self.hy["satwarp"]
+        return bool(d.get("ok")) and d["inliers"] >= s["min_inliers"] and d["inliers"] >= s["min_ratio"] * d["rival"]
+
+    def _branch_sw_rescue(self, deadline: float) -> Optional[Dict[str, Any]]:
+        """v5 (hybrid.satwarp.rescue.after = "lg"): the satwarp rescue pass after the LightGlue branch, so the
+        rescue does not take LightGlue's minimum time (docs/V5_EXPERIMENTS.md, step 7b).  Returns the new satwarp
+        branch result, or None when no rescue is pending."""
+        p = getattr(self, "_sw_pending", None)
+        if not p:
+            return None
+        self._sw_pending = None
+        t = time.perf_counter()
+        rs = self.hy["satwarp"]["rescue"]
+        rdl = min(deadline, t + float(rs.get("max_time_s", 2.5)))
+        rescued = p["sw"].rescue(p["cands"], p["sig"], rdl, top=int(rs.get("top", 3)), step_m=float(rs.get("step_m", 4.0)))
+        return self._sw_finish(p["pre"], rescued, p["cands"], p["cam"], p["t"] + time.perf_counter() - t)
+
+    def _sw_finish(self, pre, rescued, cands, cam, t_used) -> Dict[str, Any]:
+        s = self.hy["satwarp"]
+        rule = self._sw_rule
+        r = dict(pre)
+        if rescued is not None and rescued.get("ok"):
+            r = dict(r, **{k: v for k, v in rescued.items() if k not in ("t", "n_extra", "extra_fits")})
+            r["ok"] = True
+        out = dict(t=t_used, n_candidates=len(cands), n_verified=r.get("n_verified", 0),
                    early_stop=bool(r.get("early_stop", False)),
                    cands_xy=[(c["x"], c["y"], c.get("source", "dense"), c.get("score"), c.get("swin_sim"),
                               c.get("fused")) for c in cands],

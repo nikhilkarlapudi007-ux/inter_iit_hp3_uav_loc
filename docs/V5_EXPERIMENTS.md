@@ -113,3 +113,27 @@ The queue is resumable and runs one GPU job at a time.
 - The queue refitted the LightGlue gate (threshold 0.92) and pointed `configs/pipeline_config_v5.yaml` at `weights/confidence_model_dense_lg_v5.json`.
 - Results: `docs/V5_RESULTS.md` §2. Summary: tile recall below 200 m 37 → 70 %; gate refit neutral; rescue +73 points on Set A with 0 wrong; T = 25 kept.
 - **Decision:** keep the rescue on and the v5 gate. Set B (step 7) started at 03:27 with exactly this config, so nothing needs re-running. Expected end about 04:40, then the MIND records (about 30 min).
+
+### Step 7 done: Set B (04:11)
+- v5 1958 / 2500 against v4 1852 on Set B, 0 wrong, faster on average. Details: `docs/V5_RESULTS.md` §3.
+- Found: LightGlue skipped for lack of time on 52 frames (`no_time`), because the rescue runs right after satwarp's 12 s cap and leaves less than LightGlue's 8 s minimum. 2 frames LightGlue answered in v4 were lost.
+
+### Step 7b: rescue after LightGlue (04:15)
+- `scripts/sim_budget_v5.py`: budget-faithful simulation on Set A (the §2 simulator used uncapped record times). Rescue after LightGlue: 2072 against 2025 (as run) and 1972 (no rescue), 0 wrong. Output `dump/v5/sim_budget_A.md`.
+- Code: `hybrid.satwarp.rescue.after: "lg"` (`LGLocalizer._branch_sw_rescue`, `_sw_finish`, `_sw_rule`; pending state reset each frame). Default `"satwarp"` keeps the behaviour of the first Set B run.
+- Bug fix: `SatWarp.run` resets `_last` at the start (stale query after a failed warp; never triggered in the runs).
+- Plan: smoke test, then a second Set B run with `after: "lg"` into `dump/v5/v5b_B.csv` once the MIND records finish (the GPU is in use).
+
+### Step 9 done: MIND vs CFOG coarse (04:22)
+- Queue finished at 04:22 (MIND records about 2 s per frame).
+- MIND rank-1 recall below 200 m 45–50 % against 9–13 % for CFOG; any-rank 88 % against 80 %. Fairness checked (same priors, same disc, pixel-identical mosaics). `docs/V5_RESULTS.md` §4.
+
+### Step 7b launched (04:26)
+- Set B rerun with `rescue.after: "lg"` into `dump/v5/v5b_B.csv` (config `configs/pipeline_config_v5.yaml`). Smoke test (`dump/v5/smoke_7b.csv`, 3 frames) ran without errors; LightGlue was still skipped there because the first frames' coarse took about 6 s (warm-up).
+- Check on the v5 Set B record: with the rescue deferred, LightGlue would have its 8 s on 50 of the 52 frames it lost (median 8.6 s left; the margin is thin, as in v4).
+
+### Step 10: MIND peaks in the satwarp list (code 04:30, queued)
+- Merge rule chosen on Set A from the real v5 verifier lists (`scripts/mind_merge_study.py`): interleave 1:1, MIND first. `docs/V5_RESULTS.md` §4b.
+- Code: `hybrid.mind_coarse` in `lg_localizer.py` (`_sw_candidates`, cache registration in `__init__`, satwarp cap anchored before the candidate list, LightGlue tiles skip MIND candidates), `t_mind` recorded by `dev_benchmark.py`. Off unless the key is set.
+- Config: `configs/pipeline_config_v5m.yaml` = v5 (with the rescue after LightGlue) + `mind_coarse`.
+- Queue `scripts/run_v5m_queue.sh` (log `dump/v5/queue_v5m.log`): waits for v5b Set B and writes its reports, v5m smoke (4 frames), v5m Set A (production, fit-set check), v5m Set B (confirmation), reports `dump/v5/compare_B_v4_v5m.md`, `compare_B_v5b_v5m.md`, `stage_report_B_v5m.md`.

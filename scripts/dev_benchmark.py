@@ -51,6 +51,7 @@ def lg_truth_diagnostics(tiles, dg, gx, gy) -> dict:
     out = dict(gt_tile_rank=hit[0] if hit else -1, n_ranked_tiles=len(ranking),
                gt_tile_rank_nominal=(hit_n[0] if hit_n else -1) if nom else None,
                t_coarse=dg.get("t_coarse", float("nan")), t_fine=dg.get("t_fine", float("nan")),
+               t_mind=dg.get("t_mind", float("nan")),        # v5 step 10: MIND coarse search time (inside the satwarp cap)
                kit_exit=kit.get("exit_reason", dg.get("reason", "")), kit_status=kit.get("status", ""),
                kit_attempted=kit.get("attempted", 0), best_grid=kit.get("grid_id", ""),
                best_tile_has_truth=bool(kit.get("grid_id")) and tiles.contains(kit["grid_id"], gx, gy))

@@ -93,4 +93,4 @@ online:
       confidence_model: "weights/confidence_model_satwarp.json"
       min_inliers: 25
       min_ratio: 1.5
-      rescue: {top: 3, step_m: 4.0, max_time_s: 2.5}   # v5: re-check when declined (SatWarp.rescue)
+      rescue: {top: 3, step_m: 4.0, max_time_s: 2.5, after: "lg"}   # v5: re-check when declined (SatWarp.rescue); after: "lg" = after the LightGlue branch (step 7b)

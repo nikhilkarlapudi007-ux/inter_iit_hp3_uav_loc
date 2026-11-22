@@ -72,3 +72,84 @@ Analysis: `scripts/fit_gates_v5.py`, full output `dump/v5/fit_gates_A.txt`. **Th
 - The rescue is the gain: +73 points on Set A, all correct. **Kept on.**
 - T = 25 stays: T = 22 ties after the rescue, and lower thresholds add wrong answers.
 - No earlier Set A run exists for v4 under the same simulator (v4 was confirmed on Set B and the 500 only), so the v4 → v5 comparison is Set B (§3).
+
+## 3. Set B confirmation run, v4 vs v5 (frozen gates, production cascade, 23 Nov 2026)
+
+Run: `dump/v5/v5_B.csv` (250 frames, odd rows, seed 7), 03:27–04:11, config `configs/pipeline_config_v5.yaml` at commit `8d4af75` (rescue right after satwarp, LightGlue gate v5).
+Reports: `dump/v5/compare_B_v4_v5.md`, `dump/v5/stage_report_B.md`, `dump/v5/fit_gates_B_eval.txt`. v4 reference: `dump/v4_B.csv`.
+
+| Run | Points / 2500 | Answered | ≤ 1 σ | Wrong | Mean / max time |
+|---|---|---|---|---|---|
+| v4 | 1852 (74.1 %) | 186 | 184 | 0 | 11.4 / 23.8 s |
+| **v5** | **1958 (78.3 %)** | 197 | 194 | **0** | 10.5 / 22.9 s |
+
+| Altitude band | n | v4 | v5 |
+|---|---|---|---|
+| 0–120 m | 76 | 446 (58.7 %) | 476 (62.6 %) |
+| 120–160 m | 80 | 466 (58.2 %) | 546 (68.2 %) |
+| 160–200 m | 5 | 50 | 50 |
+| 200–250 m | 10 | 100 | 100 |
+| 250–400 m | 79 | 790 | 786 |
+
+**Stage view** (from `stage_report_B.md`): coarse retrieval is identical (truth verified by satwarp on 230 of 250 frames, 200 points lost to retrieval in both). All the gain is in pinpointing: frames with the truth verified but not answered 44 → 33, points lost to pinpointing 448 → 342.
+
+**Per-frame transitions:** 14 frames improved (13 declined → correct), 4 worsened (net +106):
+- 2 frames went from 1 σ to just over 1 σ (ratio 0.88 → 1.04 and 0.78 → 1.01): different but equally good fits, noise.
+- **2 frames that LightGlue answered correctly in v4 were declined in v5, because LightGlue was skipped for lack of time** (`lg_reason = no_time` on 52 frames; LightGlue answered 7 frames in v4, 2 in v5).
+
+**Truth tile among LightGlue's 10** (Set B): below 200 m 37.3 % → 72.7 %; below 200 m with satwarp declined 12.1 % → 56.1 %. Same picture as Set A.
+
+**Rescue on Set B:** ran on 70 frames (mean 1.53 s), 11 new satwarp acceptances, all correct.
+(The "satwarp without rescue" lines in `fit_gates_B_eval.txt` are not a valid counterfactual: this is a production run, so the later branches did not run on frames that satwarp answered after the rescue.)
+
+### 3b. LightGlue starved by the rescue: diagnosis and fix (decided on Set A)
+
+- LightGlue needs at least 8 s left (`_MIN_TIME["lg"]`). Coarse (about 4 s) plus satwarp's 12 s cap leaves about 9 s; the rescue (1.3–2.6 s, run right after satwarp) leaves less than 8. In the Set B run the rescue fired almost only after satwarp used its full 12 s (mean satwarp time on rescued frames 13.4 s), so LightGlue was skipped on nearly all of them.
+- The Set A simulation in §2 missed this because the record-all run has uncapped satwarp times. New budget-faithful simulator `scripts/sim_budget_v5.py` (satwarp capped at 12 s, LightGlue minimum 8 s, rescue needs its recorded time + v2's 1.5 s), Set A only (`dump/v5/sim_budget_A.md`):
+
+| Variant (Set A, 25 s budget) | Points / 2500 | Answered | Wrong | Below 200 m | LightGlue skipped | Rescue ran |
+|---|---|---|---|---|---|---|
+| v4: no rescue | 1972 | 198 | 0 | 1082 | 2 | 0 |
+| v5 as run: rescue right after satwarp | 2025 | 204 | 0 | 1135 | 48 | 66 |
+| **rescue after LightGlue** | **2072** | 208 | 0 | 1182 | 2 | 55 |
+| rescue after satwarp only if LightGlue keeps 8 s | 1972 | 198 | 0 | 1082 | 2 | 0 |
+
+- **Fix:** new key `hybrid.satwarp.rescue.after: "lg"` (default `"satwarp"` = the run above). Cascade satwarp → LightGlue → satwarp rescue → v2; the rescue gets min(2.5 s, time left − v2's 1.5 s). Record-all runs are unchanged.
+- Also fixed: `SatWarp.run` now clears the kept query at the start, so a rescue can never re-verify the previous frame's query when the warp fails (it never happened in the Set A or B runs: every rescued fit had verified candidates).
+- **Honesty note:** the problem was noticed on Set B; the fix was chosen on Set A. Set B is therefore partly in-sample for this decision (as for the v4 corrections); the held-out 500 stays the clean figure.
+
+## 4. Coarse retrieval: MIND vs CFOG (step 9, 23 Nov 2026)
+
+`scripts/record_coarse.py` with `configs/dev_coarse_mind.yaml` (MIND, 6 channels, 2 m cache `dataset/reference_v3/mosaic_1m_mind_2m_6.npy`) against the CFOG records `dump/coarse_{A,B}.full.jsonl` (v3, 9 channels): same frames, same seed-7 offsets, nominal template, 300 peaks, 5 km radius, hit = peak within 30 m of the truth. Outputs `dump/v5/coarse_cfog_vs_mind.md`, `dump/v5/coarse_cfog_vs_mind_split.md`.
+
+**Fairness checks:** both records hold the same prior positions and footprints; the peaks span the same 5 km disc (median farthest peak 5.15 km from the prior in both); the two mosaics are pixel-identical (same grid, max difference 0 on 5 random 1024² blocks); the CFOG 2 m cache in `reference_v3` is a hard link of the one in `reference`.
+
+| Set | Band | n | CFOG @1 | MIND @1 | CFOG @10 | MIND @10 | CFOG @40 | MIND @40 | CFOG any | MIND any |
+|---|---|---|---|---|---|---|---|---|---|---|
+| A | 0–120 m | 71 | 9.9 % | **59.2 %** | 29.6 % | **77.5 %** | 52.1 % | **90.1 %** | 81.7 % | **95.8 %** |
+| A | 120–160 m | 85 | 11.8 % | **30.6 %** | 37.6 % | **54.1 %** | 54.1 % | **69.4 %** | 76.5 % | **82.4 %** |
+| A | 0–200 m | 161 | 13.0 % | **45.3 %** | 36.0 % | **65.8 %** | 54.7 % | **79.5 %** | 79.5 % | **88.8 %** |
+| B | 0–120 m | 76 | 5.3 % | **63.2 %** | 27.6 % | **77.6 %** | 46.1 % | **88.2 %** | 81.6 % | **96.1 %** |
+| B | 120–160 m | 80 | 7.5 % | **33.8 %** | 37.5 % | **57.5 %** | 55.0 % | **68.8 %** | 77.5 % | **80.0 %** |
+| B | 0–200 m | 161 | 9.3 % | **49.7 %** | 34.8 % | **68.3 %** | 52.2 % | **78.9 %** | 80.1 % | **88.2 %** |
+
+Mean coarse time: CFOG 2.84 s, MIND 1.99 s (MIND has 6 channels, CFOG 9). Frames whose truth is only in the MIND list: 32; only in the CFOG list: 4.
+
+**Reading:** the self-similarity descriptor is a much better coarse descriptor for thermal against satellite than CFOG below 200 m, especially below 120 m (rank-1 recall about 60 % against 5–10 %). This is the coarse-retrieval improvement; it is a descriptor change, not a tiling change.
+
+### 4b. How to use the MIND peaks (offline, rule chosen on Set A)
+
+`scripts/mind_merge_study.py`, output `dump/v5/mind_merge_study.md`. MIND peaks merged with the actual v5 verifier list (CFOG yaw templates + Swin windows, v4 re-ranker; column `sw_cands` of `dump/v5/v5_{A,B}.csv`), below 200 m:
+
+| Merge rule | Set A @1 | @3 | @10 | @20 | @40 | @100 | Set B @1 | @10 | @40 | @100 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| v5 list as run | 37.9 % | 50.9 % | 60.2 % | 73.3 % | 80.1 % | 86.3 % | 34.2 % | 63.4 % | 79.5 % | 87.6 % |
+| MIND only | 45.3 % | 56.5 % | 65.8 % | 75.8 % | 79.5 % | 83.2 % | 49.7 % | 68.3 % | 78.9 % | 83.9 % |
+| MIND top-5, then v5 list | 45.3 % | 56.5 % | 72.7 % | 77.6 % | 82.0 % | 88.2 % | 49.7 % | 73.9 % | 85.1 % | 89.4 % |
+| **interleave MIND / v5 (1:1)** | **45.3 %** | **63.4 %** | **73.3 %** | 75.2 % | **84.5 %** | **89.4 %** | **49.7 %** | **73.9 %** | **84.5 %** | **89.4 %** |
+
+**Chosen (Set A): interleave 1:1, MIND first**, same NMS, same 100-candidate cap. Implemented as `hybrid.mind_coarse` (config `configs/pipeline_config_v5m.yaml`):
+- below `alt_split_m` and when the coarse resolution is the 2 m of the MIND cache: one MIND FFT search (nominal template, 300 peaks), interleaved into the satwarp list;
+- the satwarp 12 s cap counts from the start of the candidate list, so the MIND search (about 2 s) is inside it and LightGlue keeps its time (as in v4, where the list was built inside the satwarp branch);
+- LightGlue's tiles skip the MIND candidates (its gate was fitted without them);
+- the MIND cache is registered on the map at start-up, with a grid check against the CFOG cache.
