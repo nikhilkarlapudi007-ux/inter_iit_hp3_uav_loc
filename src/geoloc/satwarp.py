@@ -245,11 +245,41 @@ class SatWarp:
                                    # offline studies of list depth and early stopping
                                    fits=[(f["rank"], f["inliers"], bool(f["geom_ok"]), round(f["x"], 1),
                                           round(f["y"], 1), f["matches"]) for f in fits])
+        self._last = (q, fits)        # v5: kept for an optional rescue pass (SatWarp.rescue)
         dec = self._decide(fits, sigma_m)
         if dec is None:
             out["reason"] = "no_valid_fit"
             return out
         out.update(ok=True, **dec)
+        return out
+
+    def rescue(self, candidates: Sequence[Dict[str, Any]], sigma_m: float, deadline: float,
+               top: int = 3, step_m: float = 4.0) -> Dict[str, Any]:
+        """v5 (off unless hybrid.satwarp.rescue is set): after a run that was not accepted, re-verify the
+        top candidates by inliers at four centres shifted by +-step_m (diagonals) and decide again over
+        all fits.  The verifier is bimodal in the render centre on hard frames (docs/RETRIEVAL_STUDY.md
+        section 5.3), so a few metres can turn 5 inliers into 60."""
+        t0 = time.perf_counter()
+        q, fits = getattr(self, "_last", (None, []))
+        out: Dict[str, Any] = dict(ok=False, n_extra=0, t=0.0)
+        if q is None or not fits:
+            return out
+        base = sorted(fits, key=lambda f: -f["inliers"])[:int(top)]
+        extra: List[Dict[str, Any]] = []
+        for f in base:
+            c = candidates[f["rank"]]
+            for dx, dy in ((-step_m, -step_m), (-step_m, step_m), (step_m, -step_m), (step_m, step_m)):
+                if time.perf_counter() > deadline:
+                    break
+                v = self.verify(q, c["x"] + dx, c["y"] + dy)
+                v.update(rank=f["rank"], source=str(c.get("source", "dense")) + "_jit")
+                extra.append(v)
+        dec = self._decide(list(fits) + extra, sigma_m)
+        out.update(n_extra=len(extra), t=time.perf_counter() - t0,
+                   extra_fits=[(f["rank"], f["inliers"], bool(f["geom_ok"]), round(f["x"], 1), round(f["y"], 1),
+                                f["matches"]) for f in extra])
+        if dec is not None:
+            out.update(ok=True, **dec)
         return out
 
     @staticmethod

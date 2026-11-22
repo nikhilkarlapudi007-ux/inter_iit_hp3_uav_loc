@@ -46,7 +46,10 @@ def lg_truth_diagnostics(tiles, dg, gx, gy) -> dict:
     ranking = dg.get("coarse_ranking", []) or []
     hit = [i for i, g in enumerate(ranking) if tiles.contains(g, gx, gy)]
     kit = dg.get("kit", {}) or {}
+    nom = dg.get("coarse_ranking_nominal") or []          # v5: the v4 (nominal CFOG) tile order, when replaced
+    hit_n = [i for i, g in enumerate(nom) if tiles.contains(g, gx, gy)]
     out = dict(gt_tile_rank=hit[0] if hit else -1, n_ranked_tiles=len(ranking),
+               gt_tile_rank_nominal=(hit_n[0] if hit_n else -1) if nom else None,
                t_coarse=dg.get("t_coarse", float("nan")), t_fine=dg.get("t_fine", float("nan")),
                kit_exit=kit.get("exit_reason", dg.get("reason", "")), kit_status=kit.get("status", ""),
                kit_attempted=kit.get("attempted", 0), best_grid=kit.get("grid_id", ""),

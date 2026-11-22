@@ -157,6 +157,10 @@ class LGLocalizer:
             self.satwarp = SatWarp(s["mosaic"], self.engine, pad=float(s["pad"]), upscale=float(s["upscale"]),
                                    early_stop=s.get("early_stop"))
             self.sw_gate, self.sw_threshold = _load_gate(s.get("confidence_model"))
+            # v5: LightGlue adaptive early exit (library default depth_confidence 0.95; -1 = off).  The
+            # matcher is shared by satwarp and the kit LightGlue branch.  None = library default (v4).
+            if self.hy.get("lightglue_depth_confidence") is not None:
+                self.engine.matcher.conf.depth_confidence = float(self.hy["lightglue_depth_confidence"])
             self.rerank_model = None
             if s.get("rerank_model") and Path(s["rerank_model"]).exists():
                 self.rerank_model = json.loads(Path(s["rerank_model"]).read_text())
@@ -262,6 +266,14 @@ class LGLocalizer:
         deadline = t0 + self.total_budget_s
         t_coarse = diag["t_coarse"]
         branches: Dict[str, Dict[str, Any]] = {}
+        if hy.get("lg_tile_source", "nominal") == "verifier_order":
+            # v5: rank the LightGlue tiles from the list the satwarp verifier sees (re-ranked, yaw-merged)
+            # instead of the nominal CFOG order (docs/V5_EXPERIMENTS.md, step 4)
+            if "_sw_cands" not in coarse:
+                coarse["_sw_cands"] = self._sw_candidates(img, cam, gamma, x0, y0, coarse)
+            self._retile_from_candidates(coarse)
+            diag.update(coarse_ranking=coarse["ranking"], coarse_scores=coarse["scores"],
+                        coarse_ranking_nominal=coarse.get("ranking_nominal", []))
         run_order = ["lg", "satwarp", "v2"] if record else order
         if record and self.satwarp_alt is not None:
             run_order.append("satwarp_alt")
@@ -286,7 +298,8 @@ class LGLocalizer:
                 if not record and hy["satwarp"].get("max_time_s"):
                     sw_dl = min(deadline, now + float(hy["satwarp"]["max_time_s"]))
                 b = self._branch_sw(raw, img, cam, gamma, x0, y0, coarse,
-                                    (now + 30.0) if record else sw_dl, sw)
+                                    (now + 30.0) if record else sw_dl, sw,
+                                    rescue_deadline=(now + 60.0) if record else deadline - _MIN_TIME["v2"])
             else:
                 # v2's verification loop stops at time_budget_s after the t0 it is given
                 t0_v2 = (now - t_coarse) if record else (deadline - self.dense.cfg.time_budget_s)
@@ -338,6 +351,23 @@ class LGLocalizer:
         if first is None:
             return dict(status="no_match", diag={**diag, "reason": "no_branch_fit"})
         return dict(status="no_match", lat=first["lat"], lon=first["lon"], confidence=first["conf"], diag=diag)
+
+    def _retile_from_candidates(self, coarse) -> None:
+        """Tiles in the order of the verifier's candidate list (first candidate's tile first).  Tile score =
+        the candidate's CFOG score; window candidates (no CFOG score) get the lowest dense score."""
+        cands = coarse.get("_sw_cands") or []
+        dense_sc = [float(c["score"]) for c in cands if c.get("source", "dense") == "dense" and c.get("score") is not None]
+        floor = min(dense_sc) if dense_sc else 0.0
+        ranked, scores, seen = [], [], set()
+        for c in cands:
+            gid = self.tiles.nearest(c["x"], c["y"])
+            if gid not in seen and self.tiles.usable(gid):
+                seen.add(gid); ranked.append(gid)
+                ok = c.get("source", "dense") == "dense" and c.get("score") is not None
+                scores.append(float(c["score"]) if ok else floor)
+        if ranked:
+            coarse["ranking_nominal"] = coarse.get("ranking", [])
+            coarse.update(tiles=ranked[:self.k], scores=scores[:self.k], ranking=ranked)
 
     # ------------------------------------------------------------------
     def _branch_lg(self, image_path, meta, coarse, cam, budget) -> Dict[str, Any]:
@@ -447,7 +477,8 @@ class LGLocalizer:
             out.append(float(vp[0]["score"]) if vp else float("nan"))
         return out
 
-    def _branch_sw(self, raw, img, cam, gamma, x0, y0, coarse, deadline, sw=None) -> Dict[str, Any]:
+    def _branch_sw(self, raw, img, cam, gamma, x0, y0, coarse, deadline, sw=None,
+                   rescue_deadline: Optional[float] = None) -> Dict[str, Any]:
         t = time.perf_counter()
         sw = sw or self.satwarp
         if "_sw_cands" not in coarse:          # shared by satwarp / satwarp_alt
@@ -458,6 +489,18 @@ class LGLocalizer:
         import cv2
         cv2.setRNGSeed(7)
         r = sw.run(raw, cam, gamma, cands, sig, deadline)
+        s = self.hy["satwarp"]
+        rule = lambda d: bool(d.get("ok")) and d["inliers"] >= s["min_inliers"] and d["inliers"] >= s["min_ratio"] * d["rival"]
+        pre = dict(r)
+        rs = s.get("rescue")
+        rescued = None
+        if rs and self.sw_gate is None and not rule(r):
+            # v5: re-verify the strongest candidates at shifted centres (SatWarp.rescue), own time cap
+            rdl = min(rescue_deadline or deadline, time.perf_counter() + float(rs.get("max_time_s", 2.5)))
+            rescued = sw.rescue(cands, sig, rdl, top=int(rs.get("top", 3)), step_m=float(rs.get("step_m", 4.0)))
+            if rescued.get("ok"):
+                r = dict(r, **{k: v for k, v in rescued.items() if k not in ("t", "n_extra", "extra_fits")})
+                r["ok"] = True
         out = dict(t=time.perf_counter() - t, n_candidates=len(cands), n_verified=r.get("n_verified", 0),
                    early_stop=bool(r.get("early_stop", False)),
                    cands_xy=[(c["x"], c["y"], c.get("source", "dense"), c.get("score"), c.get("swin_sim"),
@@ -474,7 +517,12 @@ class LGLocalizer:
              "sw_matches": float(r["matches"]), "sw_inlier_frac": float(r["inliers"]) / max(float(r["matches"]), 1.0),
              "sw_n_verified": float(r["n_verified"]),
              "log_alt": math.log(max(cam.alt, 1.0)), "tilt_deg": _tilt_deg(cam)}
-        s = self.hy["satwarp"]
+        if rescued is not None:     # the decision before the rescue pass, for offline on/off comparisons
+            f.update(sw_rescue_ran=1.0, sw_rescue_n=float(rescued.get("n_extra", 0)), sw_rescue_t=float(rescued.get("t", 0.0)),
+                     sw_pre_ok=float(bool(pre.get("ok"))), sw_pre_accept=float(rule(pre)),
+                     sw_pre_inliers=float(pre.get("inliers", 0)), sw_pre_rival=float(pre.get("rival", 0)))
+            if pre.get("ok"):
+                f["sw_pre_lon"], f["sw_pre_lat"] = self.map.xy_to_lonlat(pre["x"], pre["y"])
         if self.sw_gate is not None:
             conf = _logistic(self.sw_gate, f)
             ok = conf >= self.sw_threshold
