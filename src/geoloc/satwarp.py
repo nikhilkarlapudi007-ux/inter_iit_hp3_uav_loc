@@ -115,7 +115,7 @@ class SatWarp:
         feats = self._features(und, valid)
         gsd = max(cam.alt, 1.0) / cam.fx
         return dict(feats=feats, H_i2g=H_i2g, H_r2g=H_r2g, size=(Wv, Hv), ground_corners=ground,
-                    gsd=gsd, n_kp=int(feats["keypoints"].shape[1]))
+                    gsd=gsd, n_kp=int(feats["keypoints"].shape[1]), und=und, valid=valid)
 
     # ------------------------------------------------------------------
     def _render(self, q, cx: float, cy: float):
@@ -177,10 +177,26 @@ class SatWarp:
         render, rmask = r
         f = self._features(render, rmask)
         a, b = self.engine.matches(q["feats"], f)
+        return self._fit(q, a / self.up, b / self.up, out)
+
+    def verify_dense(self, q, cx: float, cy: float, dm) -> Dict[str, Any]:
+        """v5: as ``verify`` but with a detector-free cross-modal matcher (src/geoloc/dense_match.py)
+        on the undistorted thermal frame (padded to the render size) and the satellite render."""
+        out = dict(x=cx, y=cy, inliers=0, matches=0, geom_ok=False, scale=float("nan"), rot=float("nan"))
+        r = self._render(q, cx, cy)
+        if r is None:
+            out["reason"] = "render_empty"
+            return out
+        render, rmask = r
+        a, b, _ = dm.match(q["und"], q["valid"], render, rmask)
+        return self._fit(q, a, b, out)
+
+    def _fit(self, q, a: np.ndarray, b: np.ndarray, out: Dict[str, Any]) -> Dict[str, Any]:
+        """Similarity RANSAC in ground metres between thermal px ``a`` and render px ``b`` (original scale)."""
+        cx, cy = out["x"], out["y"]
         out["matches"] = len(a)
         if len(a) < self.min_matches:
             return out
-        a = a / self.up; b = b / self.up
         g0 = _apply(q["H_i2g"], a)                # thermal -> ground rel. true nadir
         g1 = _apply(q["H_r2g"], b)                # render  -> ground rel. candidate
         thr = self.ransac_px * max(q["gsd"], self.res)

@@ -13,3 +13,7 @@ weights/convnext_tiny_1k_224.pth
 
 # unused by v4 and above the GitHub 100 MB limit
 weights/convnext_tiny_timm.pth
+
+# v5 experiments: downloaded third-party code and weights (see docs/V5_EXPERIMENTS.md)
+/third_party
+weights/v5/*.ckpt
