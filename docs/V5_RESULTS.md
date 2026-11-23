@@ -1,5 +1,23 @@
 # v5 experiments: results
 
+## Summary (23 Nov 2026, 07:40)
+
+**Candidate: v5b = `configs/pipeline_config_v5.yaml`** (commit `011f99d` or later): v4 + LightGlue early exit off + LightGlue tiles from the verifier order + LightGlue gate refitted on Set A + satwarp rescue (re-check of the 3 strongest fits at ±4 m) run after the LightGlue branch.
+
+| Run | Set A (fit set) | Set B (confirmation) | Wrong (A / B) |
+|---|---|---|---|
+| v4 | — (no production run) | 1852 / 2500 | — / 0 |
+| v5 (rescue right after satwarp) | — | 1958 | — / 0 |
+| **v5b** | **2042** | **2038 (+186 vs v4)** | **0 / 0** |
+| v5m (v5b + MIND coarse peaks) | 2006 | 2008 | 1 / 0 |
+
+- The gain is all in pinpointing below 200 m (points lost to pinpointing on Set B 448 → 258); coarse retrieval is unchanged in v5b.
+- New cross-modal matchers (MINIMA-LoFTR, MINIMA-XoFTR) are much weaker than SuperPoint + LightGlue here (§1).
+- **MIND is a much better coarse descriptor than CFOG** (rank-1 recall below 200 m 45–50 % vs 9–13 %, §4), but putting its peaks in the satwarp list loses points end to end (§6–7): the binding constraint below 200 m is now the matcher at the true candidate, not retrieval.
+- Set B was used to spot the LightGlue time starvation (§3b, fix chosen on Set A), so it is partly in-sample for v5b; the held-out 500 is the clean figure and has **not** been run (end of file).
+- Known edge: one Set B frame at 25.12 s (v2 after the deferred rescue at 350 m); v5b Set A max 24.2 s.
+
+
 Log of what was done and why: `docs/V5_EXPERIMENTS.md`. Raw outputs: `dump/v5/`.
 
 ## 1. Fine matcher inside the satwarp verifier (offline test, 23 Nov 2026)
@@ -219,3 +237,22 @@ v5b → v5m per frame: 7 improved, 10 worsened (−30).
 **Decision:** v5b (`configs/pipeline_config_v5.yaml`) is the v5 candidate. v5m is not adopted; `hybrid.mind_coarse` stays in the code, off by default. MIND remains the best coarse descriptor measured so far and is worth using once the verifier can confirm the extra candidates (or with a time budget that does not squeeze the 12 s satwarp cap), e.g. on the Jetson budget study.
 
 Check queued: v5b production run on **Set A** (`dump/v5/v5b_A.csv`, started 06:53) to have a production baseline on the fit set and its wrong-answer count before the held-out run (§8).
+
+## 8. v5b on Set A, production cascade (fit-set check, 23 Nov 2026)
+
+Run: `dump/v5/v5b_A.csv`, 06:53–07:38. Comparison: `dump/v5/compare_A_v5b_v5m.md`.
+
+| Run (Set A) | Points / 2500 | Answered | ≤ 1 σ | Wrong | Mean / p95 / max time |
+|---|---|---|---|---|---|
+| **v5b** | **2042** | 205 | 203 | **0** | 10.7 / 23.3 / 24.2 s |
+| v5m | 2006 | 204 | 202 | 1 | 11.3 / 23.6 / 25.0 s |
+
+- v5b → v5m per frame on Set A: 7 improved, 9 worsened, 1 new wrong answer (−36), the same picture as Set B (−30). The v5m decision (§7) holds on both sets.
+- The budget simulation had predicted 2072 for v5b on Set A (§3b); the production run gives 2042 (the simulation is optimistic for frames whose uncapped satwarp time exceeds the cap).
+
+## Held-out 500 for v5b: NOT run (needs the user's go-ahead)
+
+Same frames, offsets (seeds 23–26) and chunking as `dump/v4_final_c*.csv`; about 1 h 35 min at 11 s per frame:
+
+    CFG=configs/pipeline_config_v5.yaml OUT=v5b_final bash scripts/run_v3_final.sh
+    python scripts/compare_runs.py --old <v4 500 concatenated> --new <v5b 500 concatenated> --labels v4 v5b

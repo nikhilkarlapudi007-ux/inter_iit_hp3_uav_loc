@@ -150,3 +150,6 @@ The queue is resumable and runs one GPU job at a time.
 ### Step 11: v5b production run on Set A (started 06:53)
 - `scripts/run_bench_resume.sh dump/v5/v5b_A.csv dump/v5/v5b_A.log --config configs/pipeline_config_v5.yaml --start 0 --every 2 --seed 7`
 - Purpose: production baseline on the fit set (the Set A run in §2 was record-all) and the wrong-answer count of v5b before the held-out 500. No fitting.
+
+### Step 11 done (07:38): v5b Set A 2042, 0 wrong (max 24.2 s); v5m 2006, 1 wrong. Decision confirmed: v5b.
+- GPU idle from 07:38. Held-out 500 for v5b not started (needs the user's go-ahead); command in `docs/V5_RESULTS.md` (end).
