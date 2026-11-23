@@ -286,6 +286,9 @@ class LGLocalizer:
         self._sw_pending = None          # never carry a deferred rescue over from the previous frame
         # v6: hybrid.v2_min_time_s raises v2's reserved minimum (v5b 1.5 s; v2 needs ~1.4 s after its loop stops)
         min_t = dict(_MIN_TIME, v2=float(hy.get("v2_min_time_s") or _MIN_TIME["v2"]))
+        # v6c: v2 is skipped only below hybrid.v2_skip_time_s (default: its reserve). In v6b the reserve and the skip
+        # threshold were both 2.5 s, so a rescue ending a little late made v2 skip (9 of the 500 held-out frames)
+        skip_t = dict(min_t, v2=float(hy.get("v2_skip_time_s") or min_t["v2"]))
         # with hybrid.mind_coarse the satwarp cap counts from here, so it covers the candidate list (incl. the
         # MIND search) as in v4, where the list was built inside the satwarp branch
         t_sw_anchor = time.perf_counter() if hy.get("mind_coarse") else None
@@ -324,7 +327,7 @@ class LGLocalizer:
                         self._sw_pending = None
                         diag["sw_rescue_no_time"] = True
                     continue
-                if deadline - now < min_t[name]:
+                if deadline - now < skip_t[name]:
                     branches[name] = dict(ok=False, accept=False, reason="no_time", t=0.0)
                     continue
             if name == "lg":
@@ -597,8 +600,11 @@ class LGLocalizer:
         t = time.perf_counter()
         rdl = min(deadline, t + float(rs.get("max_time_s", 2.5)))
         vdl = min(deadline, t + float(rs.get("max_time_s", 2.5)) + float(rs.get("variant_max_time_s", 0.0)))
+        # v6c: rescue.variant_max_alt_m limits the variant pass to low altitude (missing = every altitude, as v6b)
+        vmax = rs.get("variant_max_alt_m")
+        variants = rs.get("variants") if vmax is None or cam is None or cam.alt < float(vmax) else None
         return sw.rescue(cands, sig, rdl, top=int(rs.get("top", 3)), step_m=float(rs.get("step_m", 4.0)),
-                         variants=rs.get("variants"), variant_top=int(rs.get("variant_top", 0)),
+                         variants=variants, variant_top=int(rs.get("variant_top", 0)) if variants else 0,
                          variant_deadline=vdl, raw=raw, cam=cam, gamma_deg=gamma)
 
     def _sw_finish(self, pre, rescued, cands, cam, t_used) -> Dict[str, Any]:

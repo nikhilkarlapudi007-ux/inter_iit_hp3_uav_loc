@@ -236,7 +236,7 @@ nohup bash -c 'bash scripts/run_bench_resume.sh dump/v6/v6b_A.csv dump/v6/v6b_A.
 
 f41da8aa (350 m) was answered by the variant pass instead of v2, correct both times.
 
-**About the LightGlue changes (a15f911d, 60eee92e, 1dbf5118):** none of the v6b changes acts before LightGlue on these frames. The likely cause is run-to-run variation: the cv2 RANSAC random state at LightGlue depends on how many satwarp fits ran inside the time cap. These changes are counted in the totals but not credited to v6.
+**About the LightGlue changes (a15f911d, 60eee92e, 1dbf5118):** none of the v6b changes acts before LightGlue on these frames. They are run-to-run variation. (Correction, 23 Nov 2026 night: this line first blamed the cv2 RANSAC random state, but `_branch_lg` already reseeds numpy, cv2 and torch right before LightGlue, and LightGlue used only about 3 s of its 8 s budget on these frames. The source is still unknown; see `docs/V7_EXPERIMENTS.md`, experiment B1.) These changes are counted in the totals but not credited to v6.
 
 **Changes credited to v6b:**
 
@@ -277,7 +277,7 @@ By altitude band: 0–120 m 910 → 920; 120–160 m 1198 → 1228; 160–400 m 
 |---|---|---|
 | 764e3a5e, da20c60e, 2e1fe9fd | declined → correct, +30 | dominant-fit rule (answered at 7–8 s) |
 | 5d7d243d, cef4c088, 882b1bfd, 2af00a7e, f174ef67 | declined → correct, +50 | variant pass (answered at 20–23 s) |
-| 57ae66a8, 1dbf5118 | LightGlue correct → declined, −20 | LightGlue run-to-run flips (RANSAC generator state; LightGlue runs before anything v6 adds). 1dbf5118 also flipped on Set B |
+| 57ae66a8, 1dbf5118 | LightGlue correct → declined, −20 | LightGlue run-to-run flips (LightGlue runs before anything v6 adds; cause unknown, not the RANSAC seed, see V7 experiment B1). 1dbf5118 also flipped on Set B |
 | dd5fa34d | v2 correct (conf 0.95) → declined, −10 | v2 had less time and its truncated search ended elsewhere (conf 0.06) |
 | 10c35294 | satwarp + v2 agreement → declined, −10 | v2 skipped (`no_time`): the rescue ended just inside v2's 2.5 s reserve, and the skip check uses the same 2.5 s |
 

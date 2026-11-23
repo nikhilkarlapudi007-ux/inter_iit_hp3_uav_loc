@@ -173,8 +173,8 @@ def test_coarse_search_uses_low_yaw_offsets_only_below_low_footprint(monkeypatch
                           n_coarse_peaks=60, n_coarse_peaks_low=300, low_footprint_m=600.0)
     loc = DenseLocalizer(SimpleNamespace(), cfg)          # fake map: snapping is off, so it is never touched
     seen = {}
-    monkeypatch.setattr(loc, "_templates", lambda img, cam, res, gamma, yaw, scales, n: seen.update(yaw=tuple(yaw)) or [])
-    monkeypatch.setattr(loc, "_search", lambda temps, cres, x0, y0, radius, n_peaks, n_orient: seen.update(n=n_peaks) or ([], {}))
+    monkeypatch.setattr(loc, "_templates", lambda img, cam, res, gamma, yaw, scales, n, desc="cfog": seen.update(yaw=tuple(yaw)) or [])
+    monkeypatch.setattr(loc, "_search", lambda temps, cres, x0, y0, radius, n_peaks, n_orient, desc="cfog": seen.update(n=n_peaks) or ([], {}))
     cam_low = SimpleNamespace(cx=320.0, alt=150.0, fx=200.0)    # footprint 2 * 320 * 150 / 200 = 480 m
     loc.coarse_search(None, cam_low, 0.0, 0.0, 0.0)
     assert seen["yaw"] == (-2.0, 0.0, 2.0) and seen["n"] == 300
