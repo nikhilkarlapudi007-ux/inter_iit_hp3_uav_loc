@@ -5,7 +5,7 @@
 > - a very strong fit with up to 20° rotation is accepted;
 > - v2 keeps 2.5 s and ends 1.5 s before the deadline.
 >
-> Scores: Set A 2102 (v5b 2042) and Set B 2048 (v5b 2038), 0 wrong, same mean time. Results and attribution: [V6_EXPERIMENTS.md](V6_EXPERIMENTS.md). The held-out 500 has not been run for v6b.
+> Scores: Set A 2102 (v5b 2042) and Set B 2048 (v5b 2038), 0 wrong, same mean time. **Held-out 500: 4024 / 5000 (80.5 %; v5b 3984)**, the same 2 wrong answers as v5b, mean 11.1 s, max 24.8 s (`dump/v6b_final_c{0..3}.csv`). Results and attribution: [V6_EXPERIMENTS.md](V6_EXPERIMENTS.md), step 5.
 >
 > **Everything below applies to v6b unchanged.** Use `configs/pipeline_config_v6b.yaml` wherever `configs/pipeline_config_v5.yaml` appears. Both configs need the same files.
 

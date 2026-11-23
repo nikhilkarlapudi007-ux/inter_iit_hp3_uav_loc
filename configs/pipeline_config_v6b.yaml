@@ -7,7 +7,8 @@
 #                                                  thermal image inverted and at upscale 1.5 (1024 keypoints), +2 s cap
 #   * hybrid.v2_end_margin_s: 1.5, v2_min_time_s: 2.5 -> v2's loop ends 1.5 s before the deadline and v2 keeps 2.5 s
 #                                                  (v5b overran by <= 0.3 s; v6a run 1 by <= 0.9 s)
-# ADOPTED 23 Nov 2026: Set A 2102 (v5b 2042), Set B 2048 (v5b 2038), 0 wrong, mean 10.8 / 11.3 s. Held-out not run.
+# ADOPTED 23 Nov 2026: Set A 2102 (v5b 2042), Set B 2048 (v5b 2038), 0 wrong, mean 10.8 / 11.3 s.
+# Held-out 500 (seeds 23-26, final figure only): 4024 / 5000 (v5b 3984), same 2 wrong as v5b, mean 11.1 s, max 24.8 s.
 # =============================================================================
 # pipeline_config_v5.yaml -- v4 + fine-stage fixes (docs/V5_EXPERIMENTS.md, docs/V5_RESULTS.md)
 # =============================================================================

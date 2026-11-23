@@ -259,3 +259,29 @@ Both are far inside the 30 s competition limit and the 28.5 s hard guard of the 
 - The held-out 500 has **not** been run for v6b. Run it only as a final figure.
 
 **Unit tests:** 26 pass. 1 fails (`test_v3.py::test_coarse_search_uses_low_yaw_offsets_only_below_low_footprint`, a test stub with the wrong argument count). It also fails at commit 3237a04 without the v6 changes, so it is pre-existing and unrelated.
+
+## Step 5: held-out 500 for v6b (final figure only, 23 Nov 2026)
+
+`CFG=configs/pipeline_config_v6b.yaml OUT=v6b_final bash scripts/run_v3_final.sh` → `dump/v6b_final_c{0..3}.csv`. This is the fifth use of seeds 23–26. Nothing below was used to change any setting.
+
+| Held-out 500 | Points | Answered | Wrong | Mean / median / max time | Over 25 s |
+|---|---|---|---|---|---|
+| v5b | 3984 (79.7 %) | 406 | 2 | 10.9 / 5.9 / 25.3 s | 2 |
+| **v6b** | **4024 (80.5 %)** | 410 | 2 | 11.1 / 6.1 / 24.8 s | **0** |
+
+By altitude band: 0–120 m 910 → 920; 120–160 m 1198 → 1228; 160–400 m unchanged (1876).
+
+**Frame by frame against v5b: 8 better, 4 worse, net +40.**
+
+| Frame(s) | Change | Cause |
+|---|---|---|
+| 764e3a5e, da20c60e, 2e1fe9fd | declined → correct, +30 | dominant-fit rule (answered at 7–8 s) |
+| 5d7d243d, cef4c088, 882b1bfd, 2af00a7e, f174ef67 | declined → correct, +50 | variant pass (answered at 20–23 s) |
+| 57ae66a8, 1dbf5118 | LightGlue correct → declined, −20 | LightGlue run-to-run flips (RANSAC generator state; LightGlue runs before anything v6 adds). 1dbf5118 also flipped on Set B |
+| dd5fa34d | v2 correct (conf 0.95) → declined, −10 | v2 had less time and its truncated search ended elsewhere (conf 0.06) |
+| 10c35294 | satwarp + v2 agreement → declined, −10 | v2 skipped (`no_time`): the rescue ended just inside v2's 2.5 s reserve, and the skip check uses the same 2.5 s |
+
+- **Wrong answers:** the same two frames as v5b (1f5143df, LightGlue at 109 m; b49af0de, satwarp at 150 m), with the same answers. v6 added none.
+- **Gains are on the same images as on Set A / B.** All three sets use the same 500 images; only the prior offsets differ. The held-out run confirms that the gains survive new offsets; it is not evidence on unseen images.
+- **v2 is squeezed.** v6b skips v2 on 9 held-out frames (v5b 0), and v2 hits its budget on 27 (v5b 0); Set A + B show the same (9 skips, 35 budget hits). That costs 2 frames here. Candidate fix: skip v2 only below 1.5 s, while the rescue still stops 2.5 s before the deadline (`docs/SUGGESTIONS.md` item 1.6). It must be fitted on Set A / B, not on these frames.
+- **Timing:** no frame over 25 s (v5b had 2); mean +0.15 s.
