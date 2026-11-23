@@ -1,21 +1,22 @@
 # v5 experiments: results
 
-## Summary (23 Nov 2026, 07:40)
+## Summary (23 Nov 2026, 09:30)
 
 **Candidate: v5b = `configs/pipeline_config_v5.yaml`** (commit `011f99d` or later): v4 + LightGlue early exit off + LightGlue tiles from the verifier order + LightGlue gate refitted on Set A + satwarp rescue (re-check of the 3 strongest fits at ±4 m) run after the LightGlue branch.
 
-| Run | Set A (fit set) | Set B (confirmation) | Wrong (A / B) |
-|---|---|---|---|
-| v4 | — (no production run) | 1852 / 2500 | — / 0 |
-| v5 (rescue right after satwarp) | — | 1958 | — / 0 |
-| **v5b** | **2042** | **2038 (+186 vs v4)** | **0 / 0** |
-| v5m (v5b + MIND coarse peaks) | 2006 | 2008 | 1 / 0 |
+| Run | Set A (fit set) | Set B (confirmation) | Held-out 500 (seeds 23–26) | Wrong (A / B / held-out) |
+|---|---|---|---|---|
+| midterm | — | — | 2990 / 5000 | — / — / 5 |
+| v4 | — (no production run) | 1852 / 2500 | 3592 / 5000 | — / 0 / 2 |
+| v5 (rescue right after satwarp) | — | 1958 | — | — / 0 / — |
+| **v5b** | **2042** | **2038 (+186 vs v4)** | **3984 / 5000 (+392 vs v4)** | **0 / 0 / 2** |
+| v5m (v5b + MIND coarse peaks) | 2006 | 2008 | — | 1 / 0 / — |
 
 - The gain is all in pinpointing below 200 m (points lost to pinpointing on Set B 448 → 258); coarse retrieval is unchanged in v5b.
 - New cross-modal matchers (MINIMA-LoFTR, MINIMA-XoFTR) are much weaker than SuperPoint + LightGlue here (§1).
 - **MIND is a much better coarse descriptor than CFOG** (rank-1 recall below 200 m 45–50 % vs 9–13 %, §4), but putting its peaks in the satwarp list loses points end to end (§6–7): the binding constraint below 200 m is now the matcher at the true candidate, not retrieval.
-- Set B was used to spot the LightGlue time starvation (§3b, fix chosen on Set A), so it is partly in-sample for v5b; the held-out 500 is the clean figure and has **not** been run (end of file).
-- Known edge: one Set B frame at 25.12 s (v2 after the deferred rescue at 350 m); v5b Set A max 24.2 s.
+- Set B was used to spot the LightGlue time starvation (§3b, fix chosen on Set A), so it is partly in-sample for v5b. **Held-out 500 (clean figure, §9): 3984 / 5000 (79.7 %), +392 vs v4, +994 vs the midterm**, 2 wrong (a LightGlue answer and a rescue answer, each contradicted by a fit at the truth; new frames — v4's 2 wrong v2 answers are fixed), mean 10.9 s, max 25.3 s.
+- Known edge: v2 after the deferred rescue at 350 m can overrun 25 s by up to 0.3 s (1 Set B frame at 25.12 s, 2 held-out frames at 25.06 / 25.31 s); v5b Set A max 24.2 s.
 
 
 Log of what was done and why: `docs/V5_EXPERIMENTS.md`. Raw outputs: `dump/v5/`.
@@ -250,9 +251,55 @@ Run: `dump/v5/v5b_A.csv`, 06:53–07:38. Comparison: `dump/v5/compare_A_v5b_v5m.
 - v5b → v5m per frame on Set A: 7 improved, 9 worsened, 1 new wrong answer (−36), the same picture as Set B (−30). The v5m decision (§7) holds on both sets.
 - The budget simulation had predicted 2072 for v5b on Set A (§3b); the production run gives 2042 (the simulation is optimistic for frames whose uncapped satwarp time exceeds the cap).
 
-## Held-out 500 for v5b: NOT run (needs the user's go-ahead)
+## 9. Held-out 500 (seeds 23–26), v5b — clean figure (23 Nov 2026)
 
-Same frames, offsets (seeds 23–26) and chunking as `dump/v4_final_c*.csv`; about 1 h 35 min at 11 s per frame:
+Run 07:42–09:14 with the user's go-ahead: `CFG=configs/pipeline_config_v5.yaml OUT=v5b_final bash scripts/run_v3_final.sh` (config at commit `bbc2e42`). Same frames, offsets and chunking as `dump/v4_final_c*.csv`; nothing was tuned on it, and nothing will be. Raw: `dump/v5b_final_c{0..3}.csv`, concatenated `dump/v5/v5b_final_all.csv` (v4: `dump/v5/v4_final_all.csv`, midterm: `dump/v5/final_hybrid_all.csv`). Reports: `dump/v5/compare_final_v4_v5b.md`, `dump/v5/compare_final_midterm_v5b.md`, `dump/v5/stage_report_final_v5b.md`.
 
-    CFG=configs/pipeline_config_v5.yaml OUT=v5b_final bash scripts/run_v3_final.sh
-    python scripts/compare_runs.py --old <v4 500 concatenated> --new <v5b 500 concatenated> --labels v4 v5b
+| Run (held-out 500) | Points / 5000 | Answered | ≤ 1 σ | Wrong (−20) | Mean / p95 / max time |
+|---|---|---|---|---|---|
+| midterm (hybrid) | 2990 (59.8 %) | 316 | 306 | 5 | 9.7 / 15.2 / 23.4 s |
+| v4 | 3592 (71.8 %) | 366 | 362 | 2 | 11.1 / 22.6 / 28.0 s |
+| **v5b** | **3984 (79.7 %)** | **406** | **400** | **2** | **10.9 / 23.6 / 25.3 s** |
+
+**By altitude (points / max):**
+
+| Band | n | v4 | v5b |
+|---|---|---|---|
+| 0–120 m | 147 | 756 / 1470 | 910 / 1470 (1 wrong) |
+| 120–160 m | 165 | 1016 / 1650 | 1198 / 1650 (1 wrong) |
+| 160–200 m | 10 | 100 / 100 | 100 / 100 |
+| 200–250 m | 21 | 210 / 210 | 210 / 210 |
+| 250–400 m | 157 | 1510 / 1570 (2 wrong) | 1566 / 1570 (0 wrong) |
+
+**Coarse vs fine (stage report):** coarse retrieval is identical to v4 (truth in the verifier list 90.6 %, below 200 m 85.4 %; 480 points lost to retrieval in both). All the gain is in pinpointing:
+- Points lost to pinpointing went from 928 to 536. Below 200 m they went from 868 to 532, and above 200 m from 60 to 4.
+- Below 200 m, the share of frames with the truth verified that were answered rose from 68.6 % to 83.2 %. Frames declined despite the truth being verified fell from 86 to 46.
+- No retrieval-failure frame was answered.
+
+**Per frame vs v4:** 43 improved (+454) and 5 worsened, for a net of +392.
+- **Gains by answering branch:** satwarp 26, LightGlue 14, satwarp+lg 2, satwarp+v2 1.
+- **Rescue:** ran on 120 frames; on 22 of them satwarp's final answer was a match, 1 of which was wrong.
+- **Losses:** 3 frames dropped from 10 to 6 points (borderline errors of 1.0–1.3 σ), and 2 became wrong answers.
+
+**The 2 wrong answers.** These are new frames. v4's 2 wrong answers (v2 alone at 350 m) are both correct in v5b.
+1. **`1f5143df…` (109 m): LightGlue answered 6.3 km off.**
+   - The refitted v5 LightGlue gate accepted 13 inliers with confidence 0.956 and `lg_rescue` = 1.
+   - satwarp's best fit was at the truth (2.7 m) with 20 inliers vs rival 6, below the 25-inlier rule, so satwarp declined.
+   - v4 declined this frame.
+2. **`b49af0de…` (150 m): the satwarp rescue answered 7.2 km off.**
+   - The rescue re-check reached exactly 25 inliers vs rival 7, at candidate rank 56.
+   - Before the rescue, satwarp's best fit had 7 inliers vs rival 6, at the same place as LightGlue's rejected fit (18 inliers, 2.0 m from the truth). LightGlue's confidence was 0.90, rejected by the v5 gate.
+   - v4 answered this frame correctly with LightGlue at confidence 0.97.
+
+Both are cases where a strong-enough fit elsewhere *contradicted* the accepted answer. The existing `contradiction_min_inliers` (15) veto only guards v2-alone answers. Extending it to LightGlue answers and to rescue answers is a candidate next-cycle rule. It must be fitted on Set A and confirmed on Set B, **not** on this set: both frames are now known held-out examples.
+
+**Timing:**
+- 2 frames exceed 25 s (25.06 and 25.31 s). Both are at 350 m: v2 answered after satwarp (including the rescue) and LightGlue, and overran its deadline by 0.06–0.31 s.
+- v4 had 3 frames over 25 s, up to 28.0 s.
+- 9 frames take more than 24 s, all with satwarp plus the rescue at 12.9–14.7 s.
+- An earlier v2 deadline or `order_high` satwarp → v2 → lg (§ fine-stage finding 3 in the memory / `docs/V4_RESULTS.md`) would remove the over-25 s frames; it is untested.
+
+**Set A / Set B / held-out consistency (v5b − v4):**
+- Set B: +186 / 2500 (+7.4 percentage points).
+- Held-out: +392 / 5000 (+7.8 percentage points).
+- The Set B gain transfers to the clean set. v5b on the held-out set scores 79.7 %, against 81.7 % on Set A and 81.5 % on Set B.

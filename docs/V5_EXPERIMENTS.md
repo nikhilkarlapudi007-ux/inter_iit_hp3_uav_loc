@@ -153,3 +153,13 @@ The queue is resumable and runs one GPU job at a time.
 
 ### Step 11 done (07:38): v5b Set A 2042, 0 wrong (max 24.2 s); v5m 2006, 1 wrong. Decision confirmed: v5b.
 - GPU idle from 07:38. Held-out 500 for v5b not started (needs the user's go-ahead); command in `docs/V5_RESULTS.md` (end).
+
+### Step 12: held-out 500 for v5b (started 07:42, user's go-ahead)
+- `CFG=configs/pipeline_config_v5.yaml OUT=v5b_final bash scripts/run_v3_final.sh` -> `dump/v5b_final_c{0..3}.csv` (seeds 23-26, 4 x 125, same frames/offsets/chunks as `dump/v4_final_c*.csv`). Config at commit `bbc2e42`. Nothing tuned on it.
+
+### Step 12 done (09:14): held-out 500 v5b = 3984 / 5000, 2 wrong (v4 3592, 2 wrong; midterm 2990, 5 wrong)
+- All 4 chunks first attempt, no tracebacks. Reports `dump/v5/compare_final_v4_v5b.md`, `compare_final_midterm_v5b.md`, `stage_report_final_v5b.md`; write-up `docs/V5_RESULTS.md` §9.
+- +392 vs v4 (43 improved, 5 worsened), all from pinpointing (lost to pinpointing 928 -> 536; retrieval identical).
+- 2 new wrong answers below 200 m (LightGlue at 109 m, rescue at 150 m), both contradicted by a fit at the truth; v4's 2 wrong v2 answers at 350 m are fixed. Candidate rule (contradiction veto for LightGlue / rescue answers) for a next cycle on Set A/B only.
+- Max 25.3 s (2 frames at 350 m, v2 overrun after the deferred rescue); v4 max 28.0 s.
+- Seeds 23-26 now used 4 times as held-out (v3 pre-fix, v3, v4, v5b).
