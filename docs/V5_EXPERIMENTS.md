@@ -163,3 +163,8 @@ The queue is resumable and runs one GPU job at a time.
 - 2 new wrong answers below 200 m (LightGlue at 109 m, rescue at 150 m), both contradicted by a fit at the truth; v4's 2 wrong v2 answers at 350 m are fixed. Candidate rule (contradiction veto for LightGlue / rescue answers) for a next cycle on Set A/B only.
 - Max 25.3 s (2 frames at 350 m, v2 overrun after the deferred rescue); v4 max 28.0 s.
 - Seeds 23-26 now used 4 times as held-out (v3 pre-fix, v3, v4, v5b).
+
+### Step 13: follow-up questions, offline (23 Nov 2026, after the held-out run)
+- The user asked: (1) does v5b still use CFOG, and can MIND be used to improve it; (2) should v2 run before LightGlue above 200 m, as suggested in §9 and `PIPELINE_V5.md`.
+- (2) The premise was wrong: LightGlue answered one 350 m frame per set in v4 and v5b, all correctly, and the rescue (after LightGlue) answered the two 350 m frames that v2 alone got wrong in v3 and v4. **Order kept.** The overrun fix is a v2 end margin, not implemented. Docs corrected (`V5_RESULTS.md` §9, `PIPELINE_V5.md` §6, `V5_EXPLAINER.md` §6).
+- (1) Yes, CFOG everywhere. Three more MIND uses were checked offline: MIND instead of the yaw templates, MIND rank-1 alone, and MIND agreement. None pays with the current matcher (`V5_RESULTS.md` §10.2). `scripts/v5b_followup_study.py` -> `dump/v5/v5b_followup_study.md`.

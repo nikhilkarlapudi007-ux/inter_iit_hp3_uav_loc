@@ -183,8 +183,8 @@ By altitude (held-out):
 A "contradiction veto" already exists for v2. Extending it to LightGlue and rescue answers is the next candidate rule. It must be tuned on Set A and confirmed on Set B, never on these two frames.
 
 **Slight overruns at 350 m.** When satwarp, LightGlue and the rescue all run, v2 can finish 0.06–0.3 s past 25 s (2 held-out frames). Two possible fixes:
-- give v2 an earlier deadline;
-- above 200 m, put v2 before LightGlue. LightGlue has not answered a frame up there since v3.
+- give v2 an earlier deadline. This is the candidate fix.
+- Putting v2 before LightGlue above 200 m looked like a fix but is wrong. LightGlue still answers about one frame per set at 350 m, always correctly. More importantly, the two 350 m frames where v2 alone gave a wrong answer in v4 are answered correctly in v5b by the rescue, which runs after LightGlue. Putting v2 first would hand those frames back to v2.
 
 **Still not tested** (needs hardware or data we do not have):
 - Jetson Orin NX timing;

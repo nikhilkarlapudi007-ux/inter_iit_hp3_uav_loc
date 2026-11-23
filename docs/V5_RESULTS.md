@@ -297,9 +297,69 @@ Both are cases where a strong-enough fit elsewhere *contradicted* the accepted a
 - 2 frames exceed 25 s (25.06 and 25.31 s). Both are at 350 m: v2 answered after satwarp (including the rescue) and LightGlue, and overran its deadline by 0.06–0.31 s.
 - v4 had 3 frames over 25 s, up to 28.0 s.
 - 9 frames take more than 24 s, all with satwarp plus the rescue at 12.9–14.7 s.
-- An earlier v2 deadline or `order_high` satwarp → v2 → lg (§ fine-stage finding 3 in the memory / `docs/V4_RESULTS.md`) would remove the over-25 s frames; it is untested.
+- An earlier v2 deadline would remove the over-25 s frames; it is untested. (Moving v2 before LightGlue above 200 m was also suggested here; §10.1 shows it is wrong.)
 
 **Set A / Set B / held-out consistency (v5b − v4):**
 - Set B: +186 / 2500 (+7.4 percentage points).
 - Held-out: +392 / 5000 (+7.8 percentage points).
 - The Set B gain transfers to the clean set. v5b on the held-out set scores 79.7 %, against 81.7 % on Set A and 81.5 % on Set B.
+
+## 10. Follow-up questions (offline, 23 Nov 2026, no GPU)
+
+Script: `scripts/v5b_followup_study.py`. Full output: `dump/v5/v5b_followup_study.md`.
+
+### 10.1 Should v2 run before LightGlue above 200 m? No.
+
+The suggestion in §9 and in `PIPELINE_V5.md` rested on "LightGlue has answered nothing above 200 m since v3". That premise is **wrong**:
+- LightGlue answered one 350 m frame in each of v4 Set B, v4 held-out, v5b Set A and v5b Set B, all correctly (0.09–0.63 σ).
+- In v5b held-out it answered none.
+
+Above 200 m, satwarp answers about 99 % of frames. The rest are a recurring handful of 350 m images, the same images with different offsets in every set:
+
+| Frame | v3 / v4 (v2 answers alone) | v5b |
+|---|---|---|
+| `e743b9ae` (held-out offsets) | **wrong** (816 σ) | answered correctly by satwarp after the **rescue** (Set B, 0.52 σ) |
+| `10be0d62` (held-out offsets) | **wrong** (919 σ) | answered correctly by satwarp after the **rescue** (held-out, 0.24 σ); by LightGlue on Set A (0.63 σ) |
+| `2cafb897`, `f235dc83` | v2 correct, 9 s, frame ends at 26–28 s | LightGlue correct at 18–19 s (v4, v5b Set B) |
+| `f29a841f`, `f41da8aa` | v2 correct | v2 correct, but ends at 25.06 / 25.31 s (the two overruns) |
+
+**Order satwarp → v2 → LightGlue → rescue:** v2 would answer before both LightGlue and the rescue. The two v4 wrong answers at 350 m (−20 each) would come back, as would v2's slow 9 s answers on frames LightGlue now answers in 3 s.
+
+**Order satwarp → rescue → v2 → LightGlue:** this keeps the rescue before v2, but it rests on one Set A frame (the record-all run has only one frame at ≥ 200 m that satwarp declines), so it cannot be fitted honestly.
+
+**Decision: keep the order.**
+
+**The overruns are a v2 timing problem.** v2's verification loop stops at the global deadline, and its post-processing then adds 0.06–0.3 s. The candidate fix, not implemented, is to end v2's loop a margin (for example 0.5 s) before the deadline. It only touches frames where v2 runs into the deadline. It must be checked on Set A/B.
+
+### 10.2 Can MIND help in another way? Not with the current matcher.
+
+v5b uses CFOG everywhere: the coarse search, v2, and the gate features. MIND was tried four ways; only the first needed the GPU (§6–7).
+
+**a. MIND peaks interleaved into the satwarp list (v5m, §6–7):**
+- better recall at every depth;
+- −36 points on Set A with 1 wrong answer, and −30 on Set B;
+- causes: the MIND search spends about 2 s of satwarp's 12 s, extra candidates create false acceptances, and LightGlue loses borderline frames.
+
+**b. MIND nominal peaks instead of the CFOG ±4° yaw templates (time-neutral):** the recall of the satwarp list below 200 m falls at depth.
+
+| List | Set A @10 | Set A @100 | Set B @10 | Set B @100 |
+|---|---|---|---|---|
+| v5 list | 60.2 % | 86.3 % | 63.4 % | 87.6 % |
+| MIND / CFOG nominal 1:1 | 62.1 % | 81.4 % | 62.7 % | 79.5 % |
+
+The yaw templates and the re-ranker are worth more at depth than MIND's head start. Rejected.
+
+**c. MIND rank-1 peak as a stand-alone answer on the frames v5b declines:**
+- on those frames MIND's top peak is within 1 σ only 20 % (Set A) and 24 % (Set B) of the time;
+- no z or score-ratio threshold is safe: Set A z ≥ median gives 13 answers, 9 of them wrong, for −140 points;
+- the best ratio threshold gives +10 to +30 points from 1–4 frames. Rejected.
+
+**d. MIND as agreement evidence** (a declined satwarp or LightGlue fit within max(3 σ, 25 m) of a MIND top-K peak):
+- 0 wrong answers, but only 1–2 frames per 250 (+10 to +20 points);
+- it needs the 2 s MIND search on every low-altitude frame, and the declined frames already end at 22–24 s. Not worth it now.
+
+**Reading.** MIND is the better coarse descriptor, but below 200 m the loss is now at the matcher. 13 Set A frames had the truth at rank 0–2 and were still declined (§6). MIND becomes useful when either of these holds:
+- the verifier can confirm the extra candidates;
+- the coarse budget changes, for example if CFOG's three templates are too slow on the Jetson, where MIND, about 30 % cheaper per search, could replace them.
+
+Until then `hybrid.mind_coarse` stays off.

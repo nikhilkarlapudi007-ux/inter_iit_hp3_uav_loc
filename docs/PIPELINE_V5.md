@@ -154,8 +154,8 @@ python scripts/stage_report.py --runs v4=dump/v5/v4_final_all.csv v5b=dump/v5/v5
 The `contradiction_min_inliers` veto (15) guards only v2-alone answers. Extending it to LightGlue and rescue answers is the candidate rule. It must be fitted on Set A and confirmed on Set B, never on these frames.
 
 **Over-budget frames.** At 350 m, v2 after satwarp + LightGlue + rescue can overrun 25 s by up to 0.3 s: 2 frames on the held-out set and 1 on Set B. Two candidate fixes:
-- give v2 an earlier deadline;
-- above 200 m, use the order satwarp → v2 → LightGlue (LightGlue has answered nothing above 200 m since v3).
+- give v2 an earlier deadline. This is the candidate fix; it is untested.
+- Moving v2 before LightGlue above 200 m is **not** a fix. LightGlue does answer there (1 frame per set at 350 m, all correct), and the rescue, which runs after LightGlue, answered the two 350 m frames where v2 alone was wrong in v3 and v4. Putting v2 first would bring those wrong answers back (`docs/V5_RESULTS.md` §10.1).
 
 **Pinpointing is still the larger loss below 200 m** (532 points against 480 for retrieval).
 - 46 frames with the truth verified are still declined.
