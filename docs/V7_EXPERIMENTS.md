@@ -192,3 +192,62 @@ Hard frames already end at about 24.3 s, so the 2.1 s would have to come out of 
 - most of the rest fail at the matcher with the truth in hand.
 
 Both need training: a cross-modal coarse descriptor and a fine-tuned matcher. After experiment A and the repeatability check B1, the next step is fine-tuning.
+
+### B1: LightGlue repeatability (24 Nov 2026)
+
+**Run.** v6b in record mode (`--set hybrid.record_all=true`: every branch on every frame, each with its own fixed budget), twice. The frames were the first Set A rows below 200 m: `--start 0 --every 2 --seed 7 --max-alt 200 --limit 25`, which gave 16 frames, because the limit counts rows before the altitude filter. Outputs: `dump/v7/b1_rec_r1.csv` and `b1_rec_r2.csv`.
+
+**Result: fully repeatable.** Every compared field was identical on all 16 frames:
+- satwarp: candidates verified, decision, error;
+- all 622 per-candidate satwarp fits, to the inlier;
+- LightGlue: inliers, tiles attempted, exit reason, decision;
+- v2: decision and error.
+
+The matchers are deterministic for a given input and budget.
+
+**So the run-to-run differences come from timing.** In production LightGlue gets the time that is left, and its kit (`src/geoloc/lg_fine/fine_core.Budget`) opens the proposal stage only while `elapsed < budget − margin (1 s) − verification reserve (6 s)`:
+- On Set A + B, LightGlue starts with a median of **8.7 s** left (range 8.2–10.7 s). The proposal stage therefore gets only about **1.7 s**, and it attempts a median of 13 proposals. With the full 20 s budget it always attempts 20–22.
+- Where the 1.7 s window ends moves with machine speed, so the set of proposals, and sometimes the answer, changes. This was the case on 57ae66a8 (12 → 10 attempted) and 1dbf5118.
+- LightGlue then finishes in about 3 s, leaving about 5 s of its reserve unused.
+
+The other two jitter sources are the ones seen in experiment A: the LightGlue 8 s minimum and satwarp's 12 s cap at deep list ranks.
+
+**Does giving LightGlue its full proposal stage gain points? No.** On the 63 Set A frames where LightGlue ran in v6b:
+- production LightGlue (starved proposal stage): 11 correct answers;
+- the record run with the full 20 s budget, scored with the production v5 gate: the same 11 frames, 0 wrong (`dump/v5/v5_A.csv`).
+
+A smaller verification reserve would make runs less noisy, but it would not raise the score. It is not worth an A/B run.
+
+**Decision:** no pipeline change.
+
+**Consequence for fine-tuning:** compare versions with **record-mode runs**, which are deterministic, plus the budget simulator. Do not compare two production runs, because they differ by ±10–20 points per set from timing alone. `scripts/sim_budget_v5.py` needs updating for the v6 rescue (variant pass, dominant-fit rule) before it can stand in for a production run. That is SUGGESTIONS.md item 1.7, the first step of the fine-tuning phase.
+
+---
+
+## 4. Conclusion of v7 (24 Nov 2026)
+
+| Experiment | Outcome |
+|---|---|
+| A: v6c timing fixes | not adopted: score-neutral on Set A / B (2102 / 2038 vs 2102 / 2048, all changes timing jitter); keys kept, default off |
+| D1: stale unit test | fixed, 27 / 27 |
+| B1: LightGlue repeatability | the matchers are deterministic; production noise is timing. More LightGlue time adds no correct answer on Set A. No change |
+| B2, C1, C2 | dropped after sizing from existing data (expected 0–2 frames per set) |
+| B3, C3: teammate's Swin | parked (user) |
+
+**v6b stays the current pipeline:**
+
+| v6b | Score |
+|---|---|
+| Set A | 2102 |
+| Set B | 2048 |
+| Held-out | 4024 / 5000 (80.5 %) |
+
+No held-out run was needed, because nothing new was adopted.
+
+**The no-training levers are used up.** What is left below 200 m needs learning:
+- about 20 frames per set where CFOG never lists the truth (a cross-modal coarse descriptor);
+- about 23 frames per set where the matcher finds too few points at the truth (a fine-tuned matcher).
+
+**Before fine-tuning starts, two decisions are needed** (SUGGESTIONS.md section 2):
+1. **which images to train on.** All three evaluation sets use the same 500 images;
+2. **the evaluation protocol:** record mode plus the simulator (item 1.7).
