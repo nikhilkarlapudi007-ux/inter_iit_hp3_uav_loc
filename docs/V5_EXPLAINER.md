@@ -198,6 +198,7 @@ A "contradiction veto" already exists for v2. Extending it to LightGlue and resc
 
 - **Config:** `configs/pipeline_config_v5.yaml`. Every v5 change is a config key whose default reproduces v4, so `configs/pipeline_config_v4.yaml` still runs v4 unchanged.
 - **Docs:**
+  - [RUN_PIPELINE_V5.md](RUN_PIPELINE_V5.md): how to set up, run and evaluate it;
   - [PIPELINE_V5.md](PIPELINE_V5.md): technical reference;
   - [V5_RESULTS.md](V5_RESULTS.md): all numbers;
   - [V5_EXPERIMENTS.md](V5_EXPERIMENTS.md): time-stamped log of what was tried.
