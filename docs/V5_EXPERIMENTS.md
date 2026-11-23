@@ -142,3 +142,11 @@ The queue is resumable and runs one GPU job at a time.
 - v5b Set B: 2038 / 2500, 0 wrong (v5 1958, v4 1852). 8 frames improved over v5, 0 worsened. `docs/V5_RESULTS.md` §5.
 - One frame at 25.12 s (v2 overran after the deferred rescue); noted, not tuned.
 - v5m smoke test ok (05:14, 3 frames, `dump/v5/smoke_v5m.log`); v5m Set A started 05:14.
+
+### Step 10 result (06:51) and decision
+- v5m Set A 2006 with 1 wrong (§6); v5m Set B 2008 against v5b 2038, 0 wrong (§7). MIND improves retrieval (lost to retrieval 200 -> 180 below 200 m) but pinpointing loses more (258 -> 308).
+- Offline depth-preserving merge rules checked on Set A (`dump/v5/mind_merge_study_depth.md`): no rule is clearly better in recall, and recall no longer predicts points. MIND integration stopped here; v5b is the v5 candidate.
+
+### Step 11: v5b production run on Set A (started 06:53)
+- `scripts/run_bench_resume.sh dump/v5/v5b_A.csv dump/v5/v5b_A.log --config configs/pipeline_config_v5.yaml --start 0 --every 2 --seed 7`
+- Purpose: production baseline on the fit set (the Set A run in §2 was record-all) and the wrong-answer count of v5b before the held-out 500. No fitting.

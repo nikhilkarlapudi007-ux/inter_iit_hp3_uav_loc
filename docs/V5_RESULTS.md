@@ -190,3 +190,32 @@ No production v5b run exists on Set A; the budget simulation of v5b on the Set A
 - **Deep candidates come later:** interleaving halves the depth of the v5 list in the same 100 slots, and the MIND search (2 s) now counts in the 12 s satwarp cap, so frames whose truth was at v5 rank 45–86 are no longer reached.
 
 The fair comparison is v5m against v5b on Set B (both production runs): §7.
+
+## 7. v5m vs v5b on Set B (production cascade, 23 Nov 2026) — decision
+
+Run: `dump/v5/v5m_B.csv`, 06:02–06:51. Reports: `dump/v5/compare_B_v5b_v5m.md`, `compare_B_v4_v5m.md`, `stage_report_B_v5m.md`.
+
+| Run (Set B) | Points / 2500 | Answered | Wrong | Mean / p95 / max time |
+|---|---|---|---|---|
+| v4 | 1852 | 186 | 0 | 11.4 / 22.4 / 23.8 s |
+| **v5b** | **2038** | 205 | 0 | 11.2 / 23.7 / 25.1 s |
+| v5m (v5b + MIND peaks) | 2008 | 202 | 0 | 11.7 / 23.9 / 25.0 s |
+
+Below 200 m (161 frames):
+
+| | v4 | v5b | v5m |
+|---|---|---|---|
+| verifier-order recall @1 / @10 / @40 | 34.2 / 63.4 / 79.5 % | same | **49.7 / 74.5 / 84.5 %** |
+| truth verified by satwarp | 87.6 % | 87.6 % | 88.8 % |
+| points lost to retrieval | 200 | 200 | **180** |
+| points lost to pinpointing | 448 | **258** | 308 |
+| points / 1610 | 962 | **1152** | 1122 |
+
+v5b → v5m per frame: 7 improved, 10 worsened (−30).
+- Gains (7): the MIND candidate brought the truth to rank 0 (or 24) and satwarp fitted it with 27–66 inliers: real retrieval wins.
+- Losses (10): 4 frames LightGlue answered in v5b and not in v5m (no valid fit / gate rejected; its tiles skip MIND candidates, so this is mostly borderline behaviour); 3 frames with the truth deep in the v5 list (ranks 40–82), pushed past the 100 cap or past what satwarp reaches once the 2 s MIND search is inside its 12 s cap; 3 frames where the same or similar fit was accepted in one run and not in the other (rescue / borderline).
+- Depth-preserving merge rules (MIND top-5/10/20 first, then the full v5 list; `dump/v5/mind_merge_study_depth.md`, Set A) differ from the 1:1 interleave by at most 2.5 points of recall at the depths satwarp reaches, and v5m already had better recall than v5b at every depth while scoring lower. **Retrieval recall no longer converts into points: the binding constraint below 200 m is the matcher at the true candidate** (13 Set A frames with the truth at rank 0–2 declined, §6).
+
+**Decision:** v5b (`configs/pipeline_config_v5.yaml`) is the v5 candidate. v5m is not adopted; `hybrid.mind_coarse` stays in the code, off by default. MIND remains the best coarse descriptor measured so far and is worth using once the verifier can confirm the extra candidates (or with a time budget that does not squeeze the 12 s satwarp cap), e.g. on the Jetson budget study.
+
+Check queued: v5b production run on **Set A** (`dump/v5/v5b_A.csv`, started 06:53) to have a production baseline on the fit set and its wrong-answer count before the held-out run (§8).
