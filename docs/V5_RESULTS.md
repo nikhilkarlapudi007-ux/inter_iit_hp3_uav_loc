@@ -168,3 +168,25 @@ Below 200 m (161 frames): v4 962, v5 1072, **v5b 1152** / 1610. Points lost to p
 
 - v5 → v5b: 8 frames improved, 0 worsened (+80). LightGlue answers 9 frames alone + 2 with satwarp agreement (v5: 2; v4: 7).
 - **Timing:** one frame (350 m) took 25.12 s: satwarp to its cap, then LightGlue, then the rescue, then v2 overran its remaining 5 s by 0.1 s. v4 and v5 had none over 25 s. Not tuned on Set B; noted for the final config (the rescue could leave v2 more than its 1.5 s minimum).
+
+## 6. v5m (MIND peaks in the satwarp list) on Set A, production cascade (fit-set check, 23 Nov 2026)
+
+Run: `dump/v5/v5m_A.csv`, 05:14–06:02, `configs/pipeline_config_v5m.yaml`.
+
+| | Set A |
+|---|---|
+| points / 2500 | 2006 (< 200 m 1116, ≥ 200 m 890) |
+| answered / wrong | 204 / **1** |
+| time mean / p95 / max | 11.3 / 23.6 / 25.0 s (0 over 25 s) |
+| MIND search time (mean, inside the satwarp cap) | 1.98 s |
+| LightGlue skipped for lack of time | 2 |
+| verifier-list recall below 200 m @1 / @10 / @40 / @100 | 45.3 / 73.3 / 84.5 / 89.4 % (v5 list: 37.9 / 60.2 / 80.1 / 86.3 %) — exactly the offline study |
+
+No production v5b run exists on Set A; the budget simulation of v5b on the Set A record gives 2072 (approximate: it assumes satwarp reaches what it reached uncapped). Per frame against that simulation: v5m better on 6 frames (+54), worse on 11 (−120).
+
+**What goes wrong:**
+- **1 wrong answer:** satwarp accepted a MIND candidate at rank 0, about 1 km from the truth, with 27 inliers against a rival of 11 (passes the 25 / 1.5× rule). MIND brings structurally similar places to the top, which are harder negatives for the verifier; the satwarp rule was fitted without them.
+- **The truth at the top is not enough:** on 13 frames below 200 m the truth is at rank 0–2 of the v5m list and satwarp still declines: the fit at the truth has 0–22 inliers. These are matcher failures (as in §1), not retrieval failures. MIND peaks are only slightly worse centred than the CFOG list (median 3.9 vs 3.4 m from the truth, 90th percentile 8.8 vs 6.1 m).
+- **Deep candidates come later:** interleaving halves the depth of the v5 list in the same 100 slots, and the MIND search (2 s) now counts in the 12 s satwarp cap, so frames whose truth was at v5 rank 45–86 are no longer reached.
+
+The fair comparison is v5m against v5b on Set B (both production runs): §7.
