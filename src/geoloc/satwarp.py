@@ -55,7 +55,8 @@ def pyramid_factor(gsd: float, res: float, src_px_per_thermal_px: float = 2.0) -
 class SatWarp:
     def __init__(self, mosaic_path: str, engine, pad: float = 1.5, upscale: float = 2.0,
                  ransac_px: float = 3.0, scale_range=(0.80, 1.25), max_rot_deg: float = 10.0,
-                 min_matches: int = 6, early_stop: Optional[Dict[str, Any]] = None) -> None:
+                 min_matches: int = 6, early_stop: Optional[Dict[str, Any]] = None,
+                 max_keypoints: Optional[int] = None, dominant: Optional[Dict[str, Any]] = None) -> None:
         import rasterio
         self.ds = rasterio.open(mosaic_path)
         self.res = abs(self.ds.transform.a)
@@ -68,6 +69,12 @@ class SatWarp:
         # running decision has >= ``min_inliers`` inliers and >= ``min_ratio`` x the best rival
         # (chosen offline from record-all runs: scripts/analyze_candidates.py).  None = verify all.
         self.early_stop = dict(early_stop) if early_stop else None
+        # v6 (docs/V6_EXPERIMENTS.md): SuperPoint keypoints per side for this verifier (None = the engine's
+        # setting, 1024), and the "dominant fit" rotation tolerance (None = off): a fit that fails only the
+        # rotation limit, with |rot| <= max_rot_deg, >= min_inliers and >= ratio x every geometry-OK fit
+        # farther than max(3 sigma, 25 m), counts as geometry-OK in the decision.
+        self.max_kp = int(max_keypoints) if max_keypoints else None
+        self.dominant = dict(dominant) if dominant else None
 
     # ------------------------------------------------------------------
     def _features(self, img_u8: np.ndarray, valid: np.ndarray) -> Dict[str, Any]:
@@ -81,7 +88,14 @@ class SatWarp:
             valid = cv2.resize(valid.astype(np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
         with torch.inference_mode():
             t = torch.from_numpy(np.ascontiguousarray(img_u8)).float()[None, None].to(e.device) / 255.0
-            f = e.sp_crop.extract(t, resize=None)
+            conf = e.sp_crop.conf
+            kp0 = conf.max_num_keypoints
+            if self.max_kp:
+                conf.max_num_keypoints = self.max_kp
+            try:
+                f = e.sp_crop.extract(t, resize=None)
+            finally:
+                conf.max_num_keypoints = kp0
             safe = cv2.erode(valid.astype(np.uint8), np.ones((7, 7), np.uint8), iterations=1) > 0
             k = f["keypoints"][0].cpu().numpy()
             xs = np.clip(np.rint(k[:, 0]).astype(int), 0, safe.shape[1] - 1)
@@ -90,9 +104,13 @@ class SatWarp:
             return dict(keypoints=f["keypoints"][:, take, :], keypoint_scores=f["keypoint_scores"][:, take],
                         descriptors=f["descriptors"][:, take, :], image_size=f["image_size"])
 
-    def prepare_query(self, raw: np.ndarray, cam: CameraFrame, gamma_deg: float) -> Optional[Dict[str, Any]]:
-        """Thermal side (once per image): kit normalisation, undistortion, features, homographies."""
+    def prepare_query(self, raw: np.ndarray, cam: CameraFrame, gamma_deg: float,
+                      invert: bool = False) -> Optional[Dict[str, Any]]:
+        """Thermal side (once per image): kit normalisation, undistortion, features, homographies.
+        ``invert`` (v6 variant pass): thermal intensities inverted before normalisation (hot <-> cold)."""
         from fine_engine import normalize_thermal_16bit
+        if invert:
+            raw = (int(raw.max()) + int(raw.min()) - raw.astype(np.int64)).astype(raw.dtype)
         u8 = normalize_thermal_16bit(raw)
         und = cv2.undistort(u8, cam.K, cam.dist) if np.any(cam.dist) else u8
         valid = (cv2.undistort(np.full(u8.shape, 255, np.uint8), cam.K, cam.dist) > 250
@@ -207,9 +225,16 @@ class SatWarp:
         inl = inl.ravel().astype(bool)
         s = float(math.hypot(A[0, 0], A[1, 0])); rot = float(math.degrees(math.atan2(A[1, 0], A[0, 0])))
         res = np.linalg.norm(g0[inl] @ A[:, :2].T + A[:, 2] - g1[inl], axis=1) if inl.any() else np.array([np.nan])
+        scale_ok = bool(self.scale_range[0] <= s <= self.scale_range[1])
         out.update(inliers=int(inl.sum()), scale=s, rot=rot, x=cx + float(A[0, 2]), y=cy + float(A[1, 2]),
                    rmse=float(np.sqrt(np.mean(res ** 2))),
-                   geom_ok=bool(self.scale_range[0] <= s <= self.scale_range[1] and abs(rot) <= self.max_rot))
+                   geom_ok=bool(scale_ok and abs(rot) <= self.max_rot))
+        dom = self.dominant
+        out["rot_loose"] = bool(dom and scale_ok and not out["geom_ok"]
+                                and abs(rot) <= float(dom.get("max_rot_deg", 20.0))
+                                and inl.sum() >= int(dom.get("min_inliers", 60)))
+        if out["rot_loose"]:
+            out["dom_ratio"] = float(dom.get("ratio", 4.0))
         if inl.sum() >= 3:   # spread of inliers (ground m): guards against clustered spurious matches
             out["spread"] = float(np.sqrt(np.prod(np.maximum(np.std(g0[inl], axis=0), 1e-3))))
         return out
@@ -255,7 +280,9 @@ class SatWarp:
         return out
 
     def rescue(self, candidates: Sequence[Dict[str, Any]], sigma_m: float, deadline: float,
-               top: int = 3, step_m: float = 4.0) -> Dict[str, Any]:
+               top: int = 3, step_m: float = 4.0, variants: Optional[Sequence[Dict[str, Any]]] = None,
+               variant_top: int = 0, variant_deadline: Optional[float] = None,
+               raw=None, cam: Optional[CameraFrame] = None, gamma_deg: float = 0.0) -> Dict[str, Any]:
         """v5 (off unless hybrid.satwarp.rescue is set): after a run that was not accepted, re-verify the
         top candidates by inliers at four centres shifted by +-step_m (diagonals) and decide again over
         all fits.  The verifier is bimodal in the render centre on hard frames (docs/RETRIEVAL_STUDY.md
@@ -275,8 +302,34 @@ class SatWarp:
                 v = self.verify(q, c["x"] + dx, c["y"] + dy)
                 v.update(rank=f["rank"], source=str(c.get("source", "dense")) + "_jit")
                 extra.append(v)
+        # v6 variant pass (off unless variants are given): the first ``variant_top`` candidates of the list
+        # re-verified with other matcher inputs (thermal inversion, another upscale, another keypoint count).
+        # On declined frames the truth is usually high in the list but weak in the main pass, and which input
+        # recovers it varies from frame to frame (docs/V6_EXPERIMENTS.md step 2).
+        n_var = 0
+        if variants and variant_top > 0 and raw is not None and cam is not None:
+            vdl = variant_deadline or deadline
+            up0, kp0 = self.up, self.max_kp
+            try:
+                for spec in variants:
+                    if time.perf_counter() > vdl:
+                        break
+                    self.up = float(spec.get("upscale", up0))
+                    self.max_kp = int(spec["keypoints"]) if spec.get("keypoints") else kp0
+                    qv = self.prepare_query(raw, cam, gamma_deg, invert=bool(spec.get("invert", False)))
+                    if qv is None:
+                        continue
+                    tag = str(spec.get("tag", "var"))
+                    for i, c in enumerate(candidates[:int(variant_top)]):
+                        if time.perf_counter() > vdl:
+                            break
+                        v = self.verify(qv, c["x"], c["y"])
+                        v.update(rank=i, source=str(c.get("source", "dense")) + "_" + tag)
+                        extra.append(v); n_var += 1
+            finally:
+                self.up, self.max_kp = up0, kp0
         dec = self._decide(list(fits) + extra, sigma_m)
-        out.update(n_extra=len(extra), t=time.perf_counter() - t0,
+        out.update(n_extra=len(extra), n_variant=n_var, t=time.perf_counter() - t0,
                    extra_fits=[(f["rank"], f["inliers"], bool(f["geom_ok"]), round(f["x"], 1), round(f["y"], 1),
                                 f["matches"]) for f in extra])
         if dec is not None:
@@ -287,11 +340,20 @@ class SatWarp:
     def _decide(fits: Sequence[Dict[str, Any]], sigma_m: float) -> Optional[Dict[str, Any]]:
         """Best inliers among geometry-OK fits; agreeing fits within max(3 sigma, 25 m) averaged
         (inlier-weighted); rival = best inlier count farther away.  None without a valid fit."""
-        good = sorted([f for f in fits if f["geom_ok"]], key=lambda f: -f["inliers"])
+        R = max(3.0 * sigma_m, 25.0)
+        good = [f for f in fits if f["geom_ok"]]
+        # v6 dominant fits (SatWarp.dominant): rotation outside the limit but far stronger than any
+        # geometry-OK fit elsewhere -> treated as geometry-OK (off: no fit carries rot_loose)
+        loose = [f for f in fits if f.get("rot_loose")]
+        if loose:
+            for f in loose:
+                far = max([g["inliers"] for g in good if math.hypot(g["x"] - f["x"], g["y"] - f["y"]) > R], default=0)
+                if f["inliers"] >= f.get("dom_ratio", 4.0) * far:
+                    good.append(f)
+        good = sorted(good, key=lambda f: -f["inliers"])
         if not good:
             return None
         best = good[0]
-        R = max(3.0 * sigma_m, 25.0)
         d = lambda f: math.hypot(f["x"] - best["x"], f["y"] - best["y"])
         agree = [f for f in good if d(f) <= R and f["inliers"] >= 0.5 * best["inliers"]]
         rival = max([f["inliers"] for f in good if d(f) > R], default=0)
@@ -300,5 +362,6 @@ class SatWarp:
                     y=float(np.dot(w, [f["y"] for f in agree]) / w.sum()),
                     inliers=best["inliers"], rival=rival, n_agree=len(agree), best_rank=best["rank"],
                     best_source=best["source"], scale=best["scale"], rot=best["rot"],
+                    dominant=bool(best.get("rot_loose", False)),
                     rmse=best.get("rmse", float("nan")), spread=best.get("spread", 0.0),
                     matches=best["matches"])

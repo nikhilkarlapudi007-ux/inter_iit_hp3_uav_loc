@@ -156,7 +156,9 @@ class LGLocalizer:
             self.tiles.memory_tiles = min(getattr(self.tiles, "memory_tiles", 16), self.k)
             s = self.hy["satwarp"]
             self.satwarp = SatWarp(s["mosaic"], self.engine, pad=float(s["pad"]), upscale=float(s["upscale"]),
-                                   early_stop=s.get("early_stop"))
+                                   early_stop=s.get("early_stop"),
+                                   max_keypoints=s.get("max_keypoints"),     # v6: None = engine default (1024)
+                                   dominant=s.get("dominant"))               # v6: None = off
             self.sw_gate, self.sw_threshold = _load_gate(s.get("confidence_model"))
             # v5: LightGlue adaptive early exit (library default depth_confidence 0.95; -1 = off).  The
             # matcher is shared by satwarp and the kit LightGlue branch.  None = library default (v4).
@@ -282,6 +284,8 @@ class LGLocalizer:
         t_coarse = diag["t_coarse"]
         branches: Dict[str, Dict[str, Any]] = {}
         self._sw_pending = None          # never carry a deferred rescue over from the previous frame
+        # v6: hybrid.v2_min_time_s raises v2's reserved minimum (v5b 1.5 s; v2 needs ~1.4 s after its loop stops)
+        min_t = dict(_MIN_TIME, v2=float(hy.get("v2_min_time_s") or _MIN_TIME["v2"]))
         # with hybrid.mind_coarse the satwarp cap counts from here, so it covers the candidate list (incl. the
         # MIND search) as in v4, where the list was built inside the satwarp branch
         t_sw_anchor = time.perf_counter() if hy.get("mind_coarse") else None
@@ -310,7 +314,7 @@ class LGLocalizer:
                     break
                 if name == "sw_rescue":
                     # needs a pending rescue and time for it before v2's minimum
-                    rdl = deadline - _MIN_TIME["v2"]
+                    rdl = deadline - min_t["v2"]
                     if rdl - now > 0.3:
                         b = self._branch_sw_rescue(rdl)
                         if b is not None:
@@ -320,7 +324,7 @@ class LGLocalizer:
                         self._sw_pending = None
                         diag["sw_rescue_no_time"] = True
                     continue
-                if deadline - now < _MIN_TIME[name]:
+                if deadline - now < min_t[name]:
                     branches[name] = dict(ok=False, accept=False, reason="no_time", t=0.0)
                     continue
             if name == "lg":
@@ -335,11 +339,14 @@ class LGLocalizer:
                     sw_dl = min(deadline, (t_sw_anchor or now) + float(hy["satwarp"]["max_time_s"]))
                 b = self._branch_sw(raw, img, cam, gamma, x0, y0, coarse,
                                     (now + 30.0) if record else sw_dl, sw,
-                                    rescue_deadline=(now + 60.0) if record else deadline - _MIN_TIME["v2"],
+                                    rescue_deadline=(now + 60.0) if record else deadline - min_t["v2"],
                                     defer_rescue=defer and name == "satwarp")
             else:
                 # v2's verification loop stops at time_budget_s after the t0 it is given
-                t0_v2 = (now - t_coarse) if record else (deadline - self.dense.cfg.time_budget_s)
+                # v6: hybrid.v2_end_margin_s ends v2's loop that much before the deadline (its post-processing
+                # overran 25 s by up to 0.3 s in v5b); 0 / missing = v5b
+                t0_v2 = (now - t_coarse) if record else (deadline - self.dense.cfg.time_budget_s
+                                                         - float(hy.get("v2_end_margin_s") or 0.0))
                 b = self._branch_v2(img, cam, gamma, coarse, t0_v2)
             branches[name] = b
         final = next((dict(b, name=n) for n in order for b in [branches.get(n)] if b and b.get("accept")), None)
@@ -559,11 +566,11 @@ class LGLocalizer:
         if rs and self.sw_gate is None and not self._sw_rule(r):
             if defer_rescue:
                 # v5: the rescue runs later in the cascade (hybrid.satwarp.rescue.after = "lg"), see _branch_sw_rescue
-                self._sw_pending = dict(sw=sw, cands=cands, sig=sig, pre=pre, cam=cam, t=time.perf_counter() - t)
+                self._sw_pending = dict(sw=sw, cands=cands, sig=sig, pre=pre, cam=cam, t=time.perf_counter() - t,
+                                        raw=raw, gamma=gamma)
             else:
                 # v5: re-verify the strongest candidates at shifted centres (SatWarp.rescue), own time cap
-                rdl = min(rescue_deadline or deadline, time.perf_counter() + float(rs.get("max_time_s", 2.5)))
-                rescued = sw.rescue(cands, sig, rdl, top=int(rs.get("top", 3)), step_m=float(rs.get("step_m", 4.0)))
+                rescued = self._rescue(sw, cands, sig, rescue_deadline or deadline, raw, cam, gamma)
         return self._sw_finish(pre, rescued, cands, cam, time.perf_counter() - t)
 
     def _sw_rule(self, d) -> bool:
@@ -579,10 +586,20 @@ class LGLocalizer:
             return None
         self._sw_pending = None
         t = time.perf_counter()
-        rs = self.hy["satwarp"]["rescue"]
-        rdl = min(deadline, t + float(rs.get("max_time_s", 2.5)))
-        rescued = p["sw"].rescue(p["cands"], p["sig"], rdl, top=int(rs.get("top", 3)), step_m=float(rs.get("step_m", 4.0)))
+        rescued = self._rescue(p["sw"], p["cands"], p["sig"], deadline, p.get("raw"), p["cam"], p.get("gamma", 0.0))
         return self._sw_finish(p["pre"], rescued, p["cands"], p["cam"], p["t"] + time.perf_counter() - t)
+
+    def _rescue(self, sw, cands, sig, deadline, raw, cam, gamma):
+        """SatWarp.rescue with the config's caps: the jitter pass gets rescue.max_time_s; the v6 variant pass
+        (rescue.variants, off when missing) runs on the first rescue.variant_top candidates until
+        rescue.max_time_s + rescue.variant_max_time_s, never past ``deadline``."""
+        rs = self.hy["satwarp"]["rescue"]
+        t = time.perf_counter()
+        rdl = min(deadline, t + float(rs.get("max_time_s", 2.5)))
+        vdl = min(deadline, t + float(rs.get("max_time_s", 2.5)) + float(rs.get("variant_max_time_s", 0.0)))
+        return sw.rescue(cands, sig, rdl, top=int(rs.get("top", 3)), step_m=float(rs.get("step_m", 4.0)),
+                         variants=rs.get("variants"), variant_top=int(rs.get("variant_top", 0)),
+                         variant_deadline=vdl, raw=raw, cam=cam, gamma_deg=gamma)
 
     def _sw_finish(self, pre, rescued, cands, cam, t_used) -> Dict[str, Any]:
         s = self.hy["satwarp"]
@@ -605,10 +622,13 @@ class LGLocalizer:
              "sw_abs_log_scale": abs(math.log(max(r["scale"], 1e-3))), "sw_rot": abs(r["rot"]),
              "sw_rmse": float(r["rmse"]) if math.isfinite(r["rmse"]) else 99.0, "sw_spread": float(r["spread"]),
              "sw_matches": float(r["matches"]), "sw_inlier_frac": float(r["inliers"]) / max(float(r["matches"]), 1.0),
-             "sw_n_verified": float(r["n_verified"]),
+             "sw_n_verified": float(r["n_verified"]), "sw_dominant": float(bool(r.get("dominant", False))),
              "log_alt": math.log(max(cam.alt, 1.0)), "tilt_deg": _tilt_deg(cam)}
         if rescued is not None:     # the decision before the rescue pass, for offline on/off comparisons
-            f.update(sw_rescue_ran=1.0, sw_rescue_n=float(rescued.get("n_extra", 0)), sw_rescue_t=float(rescued.get("t", 0.0)),
+            f.update(sw_rescue_ran=1.0, sw_rescue_n=float(rescued.get("n_extra", 0)),
+                     sw_rescue_t=float(rescued.get("t", 0.0)), sw_rescue_nvar=float(rescued.get("n_variant", 0)),
+                     sw_best_var=float(any(str(r.get("best_source", "")).endswith("_" + str(v.get("tag", "var")))
+                                           for v in (s.get("rescue") or {}).get("variants") or [])),
                      sw_pre_ok=float(bool(pre.get("ok"))), sw_pre_accept=float(rule(pre)),
                      sw_pre_inliers=float(pre.get("inliers", 0)), sw_pre_rival=float(pre.get("rival", 0)))
             if pre.get("ok"):

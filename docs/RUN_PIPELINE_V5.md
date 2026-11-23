@@ -1,4 +1,13 @@
-# How to run the current pipeline (v5b)
+# How to run the current pipeline (v5b / v6b)
+
+> **Update 23 Nov 2026 (evening): the current best config is v6b, `configs/pipeline_config_v6b.yaml`.** It is v5b plus three no-training changes:
+> - the satwarp rescue also re-checks the first 5 candidates with the thermal image inverted and at 1.5× upscale;
+> - a very strong fit with up to 20° rotation is accepted;
+> - v2 keeps 2.5 s and ends 1.5 s before the deadline.
+>
+> Scores: Set A 2102 (v5b 2042) and Set B 2048 (v5b 2038), 0 wrong, same mean time. Results and attribution: [V6_EXPERIMENTS.md](V6_EXPERIMENTS.md). The held-out 500 has not been run for v6b.
+>
+> **Everything below applies to v6b unchanged.** Use `configs/pipeline_config_v6b.yaml` wherever `configs/pipeline_config_v5.yaml` appears. Both configs need the same files.
 
 Runbook for the current development pipeline, **v5b**. Last updated 23 Nov 2026, branch `pipeline-v3`, commit `4aca205`.
 
@@ -284,7 +293,11 @@ Every v5 key defaults to v4 behaviour when it is missing, so `configs/pipeline_c
 
 **Other configs:**
 - `configs/pipeline_config_v5m.yaml`: the MIND variant, not adopted.
-- `configs/pipeline_config_v6a.yaml`: v6 experiment in progress, **not adopted, uncommitted**. Its log is [V6_EXPERIMENTS.md](V6_EXPERIMENTS.md).
+- `configs/pipeline_config_v6b.yaml`: **current best** (§0). It adds these keys, each defaulting to v5b when missing:
+  - `hybrid.satwarp.dominant`;
+  - `hybrid.satwarp.rescue.variants`, `variant_top`, `variant_max_time_s`;
+  - `hybrid.v2_end_margin_s`, `hybrid.v2_min_time_s`.
+- `configs/pipeline_config_v6a.yaml`: v6b plus `hybrid.satwarp.max_keypoints: 2048`. Not adopted: noise-level, and it gave 1 wrong answer on Set B.
 - `configs/pipeline_config.yaml`: the **frozen midterm config**. Do not edit it.
 
 ---
@@ -319,4 +332,4 @@ Every v5 key defaults to v4 behaviour when it is missing, so `configs/pipeline_c
 | `Re-ranking model ... not found` warning | `weights/rerank_model_v4_cheap.json` missing; the list falls back to the fused score (lower recall) |
 | `KeyError: 'cam_k1'` | hybrid mode needs all five distortion keys (use 0) |
 | Frame takes slightly over 25 s at 350 m | known: v2 after satwarp + LightGlue + rescue can overrun by ≤ 0.3 s. The candidate fix is a v2 end margin, tested in v6a |
-| Unit tests | `CUDA_VISIBLE_DEVICES="" $PY -m pytest -q tests` (CPU). There are no unit tests for the v5 rescue or the deferred order: they were checked by the Set A / B / held-out runs only |
+| Unit tests | `CUDA_VISIBLE_DEVICES="" $PY -m pytest -q tests` (CPU): 26 pass. 1 fails: `test_coarse_search_uses_low_yaw_offsets_only_below_low_footprint`, a stale test stub that also fails before v6. There are no unit tests for the v5 rescue or the deferred order: they were checked by the Set A / B / held-out runs only |
