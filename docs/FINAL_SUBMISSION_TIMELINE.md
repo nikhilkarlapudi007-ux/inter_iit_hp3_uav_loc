@@ -65,6 +65,24 @@ Plus:
 
 Both versions fit inside a 24–48 h window **only with a workstation**. They also depend on the preprocessing already handling the real map format (6 bands, RPC) before the release. No code may change after the map is out.
 
+## 4a. Our dev reference is a different product from the final map
+
+Checked 25 Nov 2026 from `dataset/268234921/BAND_META.txt`, `dataset/268234931/BAND_META.txt` and the GeoTIFF headers:
+
+| | Dev reference (both scenes) | Final reference (PS) |
+|---|---|---|
+| Satellite / sensor | CartoSat-3, PAN (NRSC), passes of 8 Feb 2025 | Airbus optical |
+| Bands | 1 (panchromatic), uint16, 11-bit | 6 spectral bands |
+| Processing level | **`ProcessingLevel=ORTHORECTIFIED`**, `DEMCorrection=True` with `DEMSource=CDEM10`, `GeoAccuracyLevel=IMPROVED_REF` | **"not orthorectified"** |
+| Georeferencing | map-projected GeoTIFF, UTM 43N (EPSG:32643), 0.28 m pixels, no RPCs needed | presumably sensor geometry with RPCs (to be confirmed) |
+| Size | 74 680 × 78 339 px each, about 11 GB each, about 21 × 22 km each | about 100 × 100 km |
+
+So everything we have built and measured ran on an **orthorectified, single-band** map. The real map needs two steps we have never run:
+- RPC orthorectification, with a DEM, because the PS supplies none;
+- a choice of band or band combination.
+
+Both must be built and frozen before the release. It is worth asking the organisers on Discord exactly which Airbus product will be supplied: processing level, RPC files, band order.
+
 ## 5. What would shorten or de-risk this
 
 The same items are in [SUGGESTIONS.md](SUGGESTIONS.md), section 3.
