@@ -1,5 +1,7 @@
 # How to run the current pipeline (v5b / v6b)
 
+> **Start with:** [CURRENT_PIPELINE.md](CURRENT_PIPELINE.md) (what the pipeline does) and [REPO_GUIDE_AND_AGENT_CONTEXT.md](REPO_GUIDE_AND_AGENT_CONTEXT.md) (how to use it, the repo map, the project history). This file is the detailed runbook.
+
 > **Update 23 Nov 2026 (evening): the current best config is v6b, `configs/pipeline_config_v6b.yaml`.** It is v5b plus three no-training changes:
 > - the satwarp rescue also re-checks the first 5 candidates with the thermal image inverted and at 1.5× upscale;
 > - a very strong fit with up to 20° rotation is accepted;

@@ -1,5 +1,7 @@
 # Pipeline v5, explained (team brief, 23 Nov 2026)
 
+> **Superseded:** the current pipeline (v6b) is explained in [CURRENT_PIPELINE.md](CURRENT_PIPELINE.md). The repo guide and AI-agent context are in [REPO_GUIDE_AND_AGENT_CONTEXT.md](REPO_GUIDE_AND_AGENT_CONTEXT.md).
+
 v5 is the v4 pipeline with a better final checking step. The way it searches for candidate locations is unchanged; it is now much better at confirming the right location once that location is among the candidates.
 
 | Held-out 500 frames | Points | Wrong answers | Time (mean / max) |

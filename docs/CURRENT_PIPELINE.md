@@ -1,35 +1,57 @@
-# Our pipeline, explained from scratch (team brief, 23 Nov 2026)
+# The current pipeline (v6b), explained from scratch
 
-This brief is for teammates who know the problem statement but have not followed the pipeline work. It explains the current pipeline (**v6b**) end to end: what each step does, why it is there, and how well it works. It also explains how we got here and where points are still lost.
+Team brief, last updated 24 Nov 2026.
 
-You do not need any other document to follow it. Links to the detailed references are in section 10.
+**Who this is for:** teammates who know the problem statement but have not followed the pipeline work. You need no other document.
+
+**What it covers:**
+- what the current pipeline (**v6b**) does, step by step, and why each step exists;
+- how well it works and where it still loses points;
+- how we got here, and what is still open.
+
+**Other docs:**
+- **how to run it, and what each part of the repo does:** [REPO_GUIDE_AND_AGENT_CONTEXT.md](REPO_GUIDE_AND_AGENT_CONTEXT.md);
+- **every open idea and decision:** [SUGGESTIONS.md](SUGGESTIONS.md).
 
 ---
 
 ## 0. In short
 
-- **What it does.** It turns each thermal frame into a north-up "mini map", using the altitude and attitude in the metadata. That map is searched against the whole 5 km disc around the prior, which gives a list of candidate positions. Up to four independent checks then try to confirm one candidate. We answer only when a check is confident; otherwise we return `no_match`.
-- **How well it works.** On the dev set (500 frames, 100–351 m, daytime, laptop RTX 3050):
+**What it does.**
+1. It turns each thermal frame into a north-up "mini map", using the altitude and attitude in the metadata.
+2. It searches that map against the whole 5 km disc around the prior, which gives a list of candidate positions.
+3. Up to four independent checks then try to confirm one candidate. We answer only when a check is confident; otherwise we return `no_match`.
+
+**How well it works.** The dev set is 500 frames at 100–351 m, all daytime; times are on a laptop RTX 3050.
 
 | | Points | % of 5000 | Wrong answers (−20) | Mean time per frame |
 |---|---|---|---|---|
-| Midterm submission | 2990 | 59.8 % | 5 | 9.7 s |
-| **v6b (current), tuning sets A + B** | **4150** | **83.0 %** | **0** | **11.1 s** |
-| **v6b (current), held-out run** | **4024** | **80.5 %** | 2 | 11.1 s |
+| Midterm submission (10 Nov) | 2990 | 59.8 % | 5 | 9.7 s |
+| **v6b (current): tuning sets A + B** | **4150** | **83.0 %** | **0** | **11.1 s** |
+| **v6b (current): held-out run (the number to quote)** | **4024** | **80.5 %** | 2 | 11.1 s |
 
-- **Where it lives.** Config `configs/pipeline_config_v6b.yaml`, branch `pipeline-v3`, commit `f4ede60`.
+**Where it lives.**
+- config: `configs/pipeline_config_v6b.yaml`;
+- branch: `pipeline-v3`;
+- the pipeline code was adopted in commit `f4ede60`; later commits only add switches that are off by default, plus docs.
+
+**Status (24 Nov).** The last round of no-training experiments (v7) found nothing worth adding, so v6b is the current pipeline. The next phase is fine-tuning (section 9).
+
+**Not packaged yet.** The competition container in `deploy/` still runs the **midterm** pipeline. Packaging v6b is a separate task before the final.
 
 ---
 
 ## 1. The problem, in the terms the pipeline uses
 
-Each query is one 16-bit thermal frame (320 × 256 px) plus metadata:
+**Input.** Each query is one 16-bit thermal frame (320 × 256 px) plus metadata:
 - altitude;
 - yaw, pitch and roll;
 - camera intrinsics and lens distortion;
 - a position prior that can be **up to 5 km** from the truth.
 
-We return the latitude and longitude of the point directly below the drone (the nadir), or `no_match`. The budget is **25 s per frame**; the competition limit is 30 s, so we keep a margin.
+**Output.** The latitude and longitude of the point directly below the drone (the nadir), or `no_match`.
+
+**Time.** We give ourselves **25 s per frame**. The competition limit is 30 s, so we keep a margin.
 
 **Scoring.** Errors are measured in **σ**, a unit that grows with altitude: about 8.1 m at 100 m and 9.6 m at 350 m.
 
@@ -47,7 +69,7 @@ We return the latitude and longitude of the point directly below the drone (the 
 - declining is a normal result, not a failure.
 
 **The dev data we have:**
-- 500 daytime frames at 100–351 m;
+- 500 daytime frames at 100–351 m, near Dahisar / Shilphata (Thane);
 - one satellite mosaic of about 24 × 37 km over flat coastal terrain.
 
 The final evaluation is wider (section 8).
@@ -60,7 +82,9 @@ The metadata already tells us the camera's altitude and orientation. Projecting 
 
 So the pipeline has two halves:
 
-1. **Search (retrieval).** Slide the frame over the whole disc and list the places where it fits best. The search is exhaustive, so the true place is never skipped. It can, however, be outscored by look-alike places: fields, roads and rooftops repeat.
+1. **Search (retrieval).** Slide the frame over the whole disc and list the places where it fits best.
+   - The search is exhaustive, so the true place is never skipped.
+   - It can, however, be outscored by look-alike places: fields, roads and rooftops repeat.
 2. **Check (pinpointing).** Take the candidates one by one and look for hard geometric evidence. Many keypoints must agree on a single, plausible transform. That gives the exact position, or a refusal.
 
 Thermal and daylight-satellite images look very different: a road can be bright in one and dark in the other. Every step therefore compares **structure** (edges, shapes, layout), never raw brightness.
@@ -78,6 +102,8 @@ The organisers release the satellite map 24–48 h before the final. One command
 | CFOG descriptor cache at 2 m (plus 4, 8 and 16 m for high altitude) | lets the coarse search correlate the whole disc in about 2–4 s |
 | Swin-Tiny and DINOv2 "window" descriptors (squares of 150–590 m) | neural similarity used to re-order candidates |
 | 800 m tile grid | the LightGlue tile branch |
+
+On the laptop it takes about 45–60 min for the dev map.
 
 ---
 
@@ -105,29 +131,29 @@ All of it runs inside one 25 s clock. A branch is skipped when too little time i
 1. **Normalise** the 16-bit thermal values robustly to 8 bits.
 2. **Undistort** the lens, using the supplied intrinsics.
 3. **Project to the ground.** Each pixel's viewing ray is rotated by yaw, pitch and roll (and the −90° camera mount from the problem statement) and intersected with flat ground at the given altitude. This gives one pixel-to-ground mapping (a homography).
-4. **Calibration correction.** Boresight and lever arm are not supplied, so we estimated small fixed corrections once from the dev flights:
+4. **Calibration correction.** Boresight and lever arm are not supplied, so we estimated small fixed corrections once from the dev flights (`weights/camera_calibration.json`):
    - altitude scale ×1.05;
    - yaw −1°;
    - pitch +0.31°;
    - roll −0.95°.
-5. **Warp** the frame onto a north-up ground grid. It now looks like a small patch of map. At 100 m it covers about 160 × 130 m; the footprint is about 1.6 × the altitude.
+5. **Warp** the frame onto a north-up ground grid. It now looks like a small patch of map. The footprint is about 1.6 × the altitude, so about 160 × 130 m at 100 m.
 
 ### 4.2 Coarse search: where could this patch be?
 
-- **Descriptor: CFOG** (channel features of oriented gradients). For each pixel, it records how strong the edges are in 9 directions.
+- **Descriptor: CFOG** (channel features of oriented gradients). For each pixel it records how strong the edges are in 9 directions.
   - It uses the absolute edge strength, so it does not care whether a road is hot or cold. Only its outline counts.
-- **Search:** one normalised cross-correlation of the frame's CFOG against the entire disc (5 km + 150 m margin) at 2 m/px. It is done with FFTs on the GPU. It scores *every* position in the disc in a few seconds.
+- **Search:** one normalised cross-correlation of the frame's CFOG against the entire disc (5 km + 150 m margin) at 2 m/px. It is done with FFTs on the GPU and scores *every* position in the disc in a few seconds.
 - **Yaw templates (below 200 m).** The metadata heading is often a few degrees off, and a 2° error costs about 10 % of the correlation score. Below 200 m we therefore also search with the frame rotated −4° and +4°, and merge the results.
 - **Output:** the best well-separated peaks: 300 at low altitude, 60 at high altitude.
 
 ### 4.3 Candidate list: which peaks to check first?
 
-Checking a candidate costs about 0.13 s, and at low altitude the true place is often not the top CFOG peak. So the peaks are re-ordered by a small logistic model that combines three scores:
+Checking a candidate costs about 0.13 s, and at low altitude the true place is often not the top CFOG peak. So a small logistic model (the *re-ranker*) re-orders the peaks, combining three scores:
 - the CFOG score;
 - how similar the area looks to a **Swin-Tiny** network descriptor;
 - how similar it looks to a **DINOv2** network descriptor.
 
-Both networks are pretrained and used as-is, with no training on our data.
+Both networks are pretrained and used as-is, with no training on our data. A few top Swin windows are mixed in as extra candidates (one per 8 list slots).
 
 The list holds up to 100 candidates below 200 m and 40 above.
 
@@ -141,7 +167,7 @@ For each candidate, in list order:
    - **SuperPoint** finds 1024 keypoints per image, at 2× upscale;
    - **MINIMA-LightGlue**, a matcher trained for matching across image types, pairs them up.
 3. **Fit a transform** with RANSAC: a similarity transform (shift, rotation, scale) in ground metres. Matches that agree with it are **inliers**, and the inlier count is our evidence.
-   - The fit is *geometry-OK* only if scale is 0.8–1.25 and rotation is within ±10°. The metadata is good enough that a real fit should be near-identity.
+   - The fit is *geometry-OK* only if scale is 0.8–1.25 and rotation is within ±10°. The metadata is good enough that a real fit should be close to identity.
    - The fitted shift corrects the candidate to the exact position.
 
 **Accept rule.** The best geometry-OK fit is accepted if both hold:
@@ -163,9 +189,9 @@ satwarp gives most of our answers, at every altitude.
 
 ### 4.5 LightGlue tile branch: a second opinion
 
-- **What it is:** the team's own fine-matching code. It runs SuperPoint + LightGlue between the flattened frame and **10 map tiles of 800 m**, taken in satwarp's candidate order.
-- **Gate:** a logistic model (the *gate*) looks at the fit's statistics (inliers, coverage, residuals, rank and so on) and accepts only above a confidence of 0.92.
-- **Time:** it needs at least 8 s left to start.
+- **What it is:** the team's own fine-matching code (`src/geoloc/lg_fine/`). It runs SuperPoint + LightGlue between the flattened frame and **10 map tiles of 800 m**, taken in satwarp's candidate order.
+- **Gate:** a logistic model (the *gate*) looks at the fit's statistics (inliers, coverage, residuals, tile rank and so on) and accepts only above a confidence of 0.92.
+- **Time:** it needs at least 8 s left to start. In practice it starts with about 8.7 s and finishes in about 3 s.
 - **When it matters:** it catches frames where the satwarp render did not line up.
 
 ### 4.6 satwarp rescue: re-check the near-misses
@@ -177,7 +203,7 @@ It runs only if nothing has been accepted yet, after LightGlue. It has two parts
    - **inverted** (hot ↔ cold), because some materials flip contrast between thermal and daylight;
    - **upscaled 1.5×** instead of 2×.
 
-All new fits are added to the pool, and the same accept rule from 4.4 is applied again.
+All new fits are added to the pool, and the accept rule from 4.4 is applied again.
 
 ### 4.7 v2: the last fallback
 
@@ -185,7 +211,7 @@ All new fits are added to the pool, and the same accept rule from 4.4 is applied
 - **Why it is restricted:** it is the branch most fooled by repetitive terrain. 4 of the 5 midterm wrong answers came from v2 alone. It may therefore answer alone only:
   - within the altitude range its gate was fitted on (≤ 370 m after calibration);
   - and only if satwarp has no strong fit (≥ 15 inliers) somewhere else.
-- **Time:** it always keeps at least 2.5 s and ends 1.5 s before the deadline (v6 timing fix).
+- **Time:** it keeps at least 2.5 s and its search loop ends 1.5 s before the deadline.
 
 ### 4.8 Decide
 
@@ -210,27 +236,31 @@ Easy frames stop after satwarp: the median time is about 6 s.
 
 1. **Search everything, then verify.** A learned retrieval network could skip the true place; an exhaustive correlation cannot. The cost is many look-alike candidates, and verification handles those.
 2. **Independent checkers in a cascade.** satwarp, LightGlue and v2 fail on different frames. Running them in order gives each frame several chances within the budget.
-3. **Every acceptance demands a clear winner** (inlier ratio over the rival, or a gate fitted to maximise *points*, with −20 built in). That is why the pipeline has had **0 wrong answers on 500 tuning frames** since v5b.
+3. **Every acceptance demands a clear winner.** That means either an inlier ratio over the rival, or a gate fitted to maximise *points* with the −20 built in. That is why the pipeline has had **0 wrong answers on the 500 tuning frames** since v5b.
 4. **Every change sits behind a config switch** whose default reproduces the previous version. Any older version can be re-run and compared frame by frame.
 
 ---
 
 ## 6. How we got here
 
-| Version | Main change | Held-out 500 | Wrong answers |
+| Version | Main change | Held-out 500 | Wrong |
 |---|---|---|---|
 | Midterm (10 Nov) | coarse search plus three checkers; satwarp only below 200 m | 2990 (59.8 %) | 5 |
 | v3 | deeper candidate list (300 peaks, up to 100 checked); satwarp at every altitude; v2 restricted | 3502 (70.0 %) | 3 |
 | v4 | yaw templates (−4°, 0°, +4°) in the coarse search; Swin + DINOv2 re-ranker | 3592 (71.8 %) | 2 |
-| v5b | matcher always runs all layers (more stable fits); LightGlue looks at satwarp's best tiles; rescue | 3984 (79.7 %) | 2 |
+| v5b | matcher always runs all layers (more stable fits); LightGlue looks at satwarp's best tiles; rescue (shift pass) | 3984 (79.7 %) | 2 |
 | **v6b** | rescue variant pass (inverted / 1.5× upscale); dominant-fit rule; v2 timing reserve | **4024 (80.5 %)** | 2 |
+| v7 (no change adopted) | timing fixes (score-neutral); repeatability check; three ideas sized and dropped | — | — |
 
 Ideas that were tested and **rejected** are kept on record so they are not retried blindly. Examples:
 - other cross-modal matchers (LoFTR / XoFTR variants) found almost no matches on our data;
-- the MIND descriptor improves the search but does not turn into more points yet;
-- 2048 keypoints gave the only wrong answer.
+- the MIND descriptor improves the search, but does not turn into more points yet;
+- 2048 keypoints gave the only wrong answer;
+- a wider yaw grid would add 1–2 frames at most, for 2 s more per frame.
 
 The full list is in [SUGGESTIONS.md](SUGGESTIONS.md), section 4.
+
+A teammate's fine-tuned Swin retriever (`swin_retriever_infonce_update/`) is **parked**: it was probably trained on our own dev images, so it cannot be evaluated fairly yet. See `docs/V7_EXPERIMENTS.md` section 2.
 
 ---
 
@@ -243,14 +273,22 @@ The full list is in [SUGGESTIONS.md](SUGGESTIONS.md), section 4.
 | v5b | 2042 / 2500 | 2038 / 2500 | 4080 / 5000 (81.6 %) |
 | **v6b** | **2102 / 2500** | **2048 / 2500** | **4150 / 5000 (83.0 %)**, 0 wrong |
 
-- **Time per frame:** mean 11.1 s, median 6.1 s, 90 % of frames within 24.2 s, max 25.6 s.
-- **Held-out 500** (the same frames with new prior offsets, seeds 23–26; never used to choose anything): **4024 / 5000 (80.5 %)**, against 3984 for v5b.
-  - Frame by frame: 8 better (all new satwarp answers), 4 worse.
-  - The 2 wrong answers are the same frames and answers as in v5b; v6 added none.
-  - Mean 11.1 s, median 6.1 s, max 24.8 s; no frame over 25 s.
-  - Why the held-out score is lower than the tuning sets: settings were chosen on Set A, which makes A slightly optimistic, and different prior offsets make some frames harder or easier. The held-out number is the one to quote.
+**Time per frame:** mean 11.1 s, median 6.1 s, 90 % of frames within 24.2 s, max 25.6 s.
 
-**Where points are still lost.** Almost all losses are below 200 m. Above 200 m the pipeline is nearly perfect on the dev data. Counts are in frames per 250, measured on v5b just before v6.
+**Held-out 500** (the same frames with new prior offsets, seeds 23–26; never used to choose anything): **4024 / 5000 (80.5 %)**, against 3984 for v5b.
+- Frame by frame: 8 better (all new satwarp answers), 4 worse.
+- The 2 wrong answers are the same frames and answers as in v5b; v6 added none.
+- Mean 11.1 s, median 6.1 s, max 24.8 s; no frame over 25 s.
+- The held-out score is lower than the tuning sets for two reasons: settings were chosen on Set A, which makes A slightly optimistic, and different prior offsets make some frames harder or easier. The held-out number is the one to quote.
+
+**Run-to-run variation.** Two runs of the *same* pipeline differ by about ±10–20 points per 250 frames. The matchers themselves are deterministic (checked in v7); the variation comes from timing at the hard limits:
+- LightGlue's 8 s minimum;
+- satwarp's 12 s cap;
+- LightGlue's short proposal stage.
+
+A small change, such as 1–2 frames, cannot be seen by comparing two normal runs. Such comparisons use the record mode described in the repo guide.
+
+**Where points are still lost.** Almost all losses are below 200 m; above 200 m the pipeline is nearly perfect on the dev data. Counts are frames per 250, measured on v5b just before v6:
 
 | Cause | Set A | Set B |
 |---|---|---|
@@ -260,7 +298,11 @@ The full list is in [SUGGESTIONS.md](SUGGESTIONS.md), section 4.
 | Pinpointing: the true place was checked, 5–14 inliers | 7 | 6 |
 | Pinpointing: ≥ 15 inliers at the true place, still declined | 1 | 3 |
 
-In about 20 frames per set, the true place was checked but the matcher found almost nothing there. A better search cannot fix those; only a **better thermal-to-satellite matcher** can. That is why fine-tuning the matcher is the next phase (see [SUGGESTIONS.md](SUGGESTIONS.md), section 2).
+Both big rows need learning:
+- the CFOG descriptor does not see the truth in about 20 frames per set;
+- the matcher finds too few points at the truth in about 20 more.
+
+The tweaks that need no training are used up (v7).
 
 ---
 
@@ -279,42 +321,28 @@ The code already scales to high altitude:
 - map pyramids and CFOG caches at 4, 8 and 16 m;
 - the gates' inputs are clamped so they never extrapolate.
 
-But none of this is **measured** above 351 m, at night, or on the Jetson. These are the open coverage items in [SUGGESTIONS.md](SUGGESTIONS.md), section 3.
+But none of this is **measured** above 351 m, at night, or on the Jetson. These are the open coverage items in [SUGGESTIONS.md](SUGGESTIONS.md), section 3. Packaging v6b into the container (`deploy/`) is also still to do.
 
 ---
 
-## 9. How we evaluate (rules everyone should follow)
+## 9. What comes next: fine-tuning
+
+The plan is to fine-tune the matcher (SuperPoint + MINIMA-LightGlue) on thermal frames paired with satellite renders, and possibly the coarse descriptor. Two things must be agreed first:
+
+1. **Training images.** Set A, Set B and the held-out run all use **the same 500 images**; only the prior offsets differ. Training on any of them makes every later score look better than it is. We need either images outside the 500, or a split by image (for example train on Set A images, evaluate on Set B images only).
+2. **How to compare versions.** Use record-mode runs, which are deterministic, plus the budget simulator. Comparing two normal runs does not work, because they differ by ±10–20 points from timing alone. The simulator needs the v6 rescue added first (SUGGESTIONS.md item 1.7).
+
+---
+
+## 10. How we evaluate (rules everyone should follow)
 
 - **Set A** (even rows of the 500, seed 7) is for fitting and choosing settings.
 - **Set B** (odd rows, seed 7) only confirms.
-- **The held-out run** uses all 500 frames with seeds 23–26. It is run only for a final figure, and **nothing is ever chosen from it**. Choosing from it would make the number optimistic. It has been run 5 times so far, once per version.
-- All three use **the same 500 images**; only the prior offsets differ. Before fine-tuning on any dev images, we must agree on a split, or the scores will look better than they are.
-- A change is kept only if it improves Set A and holds on Set B with no new wrong answers, and the mean time stays within 12–15 s.
+- **The held-out run** uses all 500 frames with seeds 23–26.
+  - It is run only for a final figure, and **nothing is ever chosen from it**; choosing from it would make the number optimistic.
+  - It has been run 5 times so far, once per version.
+- **Keep a change only if** it improves Set A and holds on Set B with no new wrong answers, and the mean time stays within 12–15 s.
 - **One GPU job at a time:** the laptop card has 4 GB.
-
-How to run everything is in [RUN_PIPELINE_V5.md](RUN_PIPELINE_V5.md); it covers v6b too. A held-out run is one command:
-
-```bash
-CFG=configs/pipeline_config_v6b.yaml OUT=v6b_final bash scripts/run_v3_final.sh
-```
-
----
-
-## 10. Where to find things
-
-| What | Where |
-|---|---|
-| Current config | `configs/pipeline_config_v6b.yaml` |
-| Cascade (the order, budgets and decisions) | `src/geoloc/lg_localizer.py` |
-| satwarp (render-and-match, rescue, variants) | `src/geoloc/satwarp.py` |
-| Coarse search, v2 | `src/geoloc/localizer.py`, `matcher.py`, `features.py` |
-| Projection and calibration | `src/geoloc/geometry.py`, `weights/camera_calibration.json` |
-| Models and gates | `weights/` (gates are small JSON logistic models) |
-| How to run and evaluate | [RUN_PIPELINE_V5.md](RUN_PIPELINE_V5.md) |
-| v6 experiment log | [V6_EXPERIMENTS.md](V6_EXPERIMENTS.md) |
-| Earlier versions in depth | [PIPELINE.md](PIPELINE.md) (midterm), [PIPELINE_V3.md](PIPELINE_V3.md), [PIPELINE_V4.md](PIPELINE_V4.md), [PIPELINE_V5.md](PIPELINE_V5.md) |
-| All open ideas and decisions | [SUGGESTIONS.md](SUGGESTIONS.md) |
-| Midterm submission (frozen) | git tag `midterm-hybrid`, `configs/pipeline_config.yaml`, `deploy/` |
 
 ---
 
@@ -327,7 +355,7 @@ CFG=configs/pipeline_config_v6b.yaml OUT=v6b_final bash scripts/run_v3_final.sh
 | prior | The approximate position in the metadata, up to 5 km off. |
 | footprint | The ground area the frame covers (about 1.6 × altitude in width). |
 | orthorectify / project | Warp the frame onto a flat north-up ground grid, using the altitude and attitude. |
-| CFOG | Edge-direction descriptor that ignores whether an edge is bright or dark. It is used for the coarse search and v2. |
+| CFOG | Edge-direction descriptor that ignores whether an edge is bright or dark. Used for the coarse search and v2. |
 | FFT correlation | A fast way to score a template at every position of a large map at once. |
 | peak / candidate | A possible drone position from the coarse search. |
 | re-ranker | The small logistic model that orders candidates using CFOG, Swin and DINOv2 scores. |
@@ -339,4 +367,5 @@ CFG=configs/pipeline_config_v6b.yaml OUT=v6b_final bash scripts/run_v3_final.sh
 | gate | A small logistic model that turns a branch's fit statistics into accept or decline. It is fitted to maximise points, with −20 included. |
 | cascade | The branches run in a fixed order; the first confident one answers. |
 | retrieval vs pinpointing | Retrieval means getting the true place into the candidate list. Pinpointing means confirming it with an accurate answer. |
+| record mode | A benchmark mode where every branch runs on every frame with fixed budgets. It is deterministic, and is used to compare versions. |
 | Set A / Set B / held-out | The fitting set, the confirmation set, and the final-figure run. All use the same 500 images, with different prior offsets. |
