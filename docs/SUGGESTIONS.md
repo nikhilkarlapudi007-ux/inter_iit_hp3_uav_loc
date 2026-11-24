@@ -65,6 +65,9 @@ Decide this before fine-tuning starts.
 | 3.2 | Jetson Orin NX timing and TensorRT. The 12–15 s mean is measured on an RTX 3050 | parked (hardware) |
 | 3.3 | Height above ground from a DEM | parked (data) |
 | 3.4 | Preprocessing for the 100 × 100 km region (estimated about 75 GB and about 16 h on the RTX 3050) | parked (map released 24–48 h before the final) |
+| 3.5 | **Machine for the advance window.** The laptop cannot preprocess 100 × 100 km: about 250 GB raw + about 75 GB artefacts vs 46 GB free, 7.3 GB RAM, and about 16 h even with disk. Line up a workstation or cloud GPU with about 500 GB of disk (about 3–5 h estimated) | open, **high priority** (FINAL_SUBMISSION_TIMELINE.md) |
+| 3.6 | **Map ingest for the real format:** RPC orthorectification (the PS says "not orthorectified"; `build_mosaic` has no RPC path) and 6-band input (today the mean of bands 1–3, possibly deep-blue / blue / green on Airbus 6-band). It must be frozen before the map is released | open, **high priority** |
+| 3.7 | Full-scale preprocessing rehearsal: tile the dev mosaic to about 11× its area, then measure the time and disk use of the frozen `code/preprocess`; make it resumable | open |
 
 ## 4. Tested and rejected (do not re-propose without new evidence)
 
@@ -88,6 +91,7 @@ Decide this before fine-tuning starts.
 
 ## Change log of this file
 
+- 25 Nov 2026: 3.5–3.7 added from the final-submission time estimate (FINAL_SUBMISSION_TIMELINE.md).
 - 24 Nov 2026: v7 closed. v6c not adopted (1.1, 1.6); 1.2 closed (B1); 1.7 is the first fine-tuning step; 1.8 added; 2.6 and 2.7 dropped.
 - 23 Nov 2026 (night): pre-fine-tuning experiment plan in V7_EXPERIMENTS.md; 1.1 and 1.6 in test (v6c); 1.2 corrected (the seed was not the cause); 1.5 rejected; 2.5 added (teammate's Swin).
 - 23 Nov 2026 (later): held-out v6b result added; new item 1.6 (v2 skip threshold); 1.2 gets the held-out evidence.
