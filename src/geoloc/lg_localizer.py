@@ -148,7 +148,7 @@ class LGLocalizer:
             from src.geoloc.swin_retriever import SwinRetriever
             self.retriever = SwinRetriever(device=self.device, batch_size=int(cfg.get("swin_batch_size", 64)),
                                            weights_path=cfg.get("swin_weights", "weights/swin_tiny_patch4_window7_224.pth"))
-            self.swin = SwinCoarse(self.map.path, self.retriever, self.tiles)
+            self.swin = SwinCoarse(self.map.path, self.retriever, self.tiles, sides=self._window_sides())
         if self.hybrid:
             from src.geoloc.satwarp import SatWarp
             self.dense.cfg.coarse_snap_to_cache = True
@@ -158,7 +158,14 @@ class LGLocalizer:
             self.satwarp = SatWarp(s["mosaic"], self.engine, pad=float(s["pad"]), upscale=float(s["upscale"]),
                                    early_stop=s.get("early_stop"),
                                    max_keypoints=s.get("max_keypoints"),     # v6: None = engine default (1024)
-                                   dominant=s.get("dominant"))               # v6: None = off
+                                   dominant=s.get("dominant"),               # v6: None = off
+                                   # experiments, off unless set (docs/POKHRAN_ANALYSIS.md)
+                                   pose_record=bool(s.get("pose_record", False) or s.get("pose_answer")),
+                                   # answer only (no record): fit just the variant that is used
+                                   pose_variants=None if s.get("pose_record") else
+                                   ([s["pose_answer"]] if s.get("pose_answer") else None),
+                                   render_blur_px=float(s.get("render_blur_px") or 0.0),
+                                   src_px_per_px=float(s.get("src_px_per_px") or 2.0))
             self.sw_gate, self.sw_threshold = _load_gate(s.get("confidence_model"))
             # v5: LightGlue adaptive early exit (library default depth_confidence 0.95; -1 = off).  The
             # matcher is shared by satwarp and the kit LightGlue branch.  None = library default (v4).
@@ -190,7 +197,8 @@ class LGLocalizer:
                 from src.geoloc.swin_coarse import SwinCoarse
                 retr = DescriptorRetriever(e["model"], e.get("weights"), int(e.get("input_size", 224)),
                                            device=self.device)
-                self.extra_desc[e["tag"]] = SwinCoarse(self.map.path, retr, self.tiles, tag=e["tag"])
+                self.extra_desc[e["tag"]] = SwinCoarse(self.map.path, retr, self.tiles, tag=e["tag"],
+                                                       sides=self._window_sides())
             # development A/B: a second satwarp on another mosaic, recorded as branch "satwarp_alt"
             self.satwarp_alt = (SatWarp(self.hy["satwarp_alt_mosaic"], self.engine, pad=float(s["pad"]),
                                         upscale=float(s["upscale"]), early_stop=s.get("early_stop"))
@@ -200,6 +208,13 @@ class LGLocalizer:
             self.dense.confidence_fn = load_confidence_model(self.hy["v2_confidence_model"])
             if v2_th is not None:
                 self.dense.cfg.min_confidence = v2_th
+
+    def _window_sides(self):
+        """Window-index sizes (m) used at query time. Default = the v6b sizes (150-590 m); a config can add
+        the high-altitude sizes (swin_coarse.SIDES_M_HIGH) via hybrid.satwarp.window_sides."""
+        from src.geoloc.swin_coarse import SIDES_M
+        ws = ((self.hy or {}).get("satwarp") or {}).get("window_sides") if getattr(self, "hy", None) else None
+        return tuple(int(v) for v in ws) if ws else SIDES_M
 
     # ------------------------------------------------------------------
     def _camera(self, meta) -> CameraFrame:
@@ -621,7 +636,17 @@ class LGLocalizer:
                    fits=r.get("fits", []))
         if not r.get("ok"):
             return dict(out, ok=False, accept=False, reason=r.get("reason", "no_fit"))
-        lon, lat = self.map.xy_to_lonlat(r["x"], r["y"])
+        # v7 (hybrid.satwarp.pose_answer, e.g. "p05_in"; docs/POKHRAN_ANALYSIS.md E1): the position comes from the
+        # camera-pose fit of the winning matches instead of the similarity fit, unless the two disagree by more
+        # than max(3 sigma, 25 m) (a pose fit that ran away).  Missing / None = v6b.
+        x_ans, y_ans, pose_used = r["x"], r["y"], 0.0
+        pv = s.get("pose_answer")
+        pz = r.get("pose") or {}
+        if pv and f"{pv}_x" in pz and math.isfinite(pz[f"{pv}_x"]) and math.isfinite(pz[f"{pv}_y"]):
+            sig = sigma_for(cam.alt / max(self.calib["alt_scale"], 1e-6), cam.fx)
+            if math.hypot(pz[f"{pv}_x"] - r["x"], pz[f"{pv}_y"] - r["y"]) <= max(3.0 * sig, 25.0):
+                x_ans, y_ans, pose_used = pz[f"{pv}_x"], pz[f"{pv}_y"], 1.0
+        lon, lat = self.map.xy_to_lonlat(x_ans, y_ans)
         f = {"sw_inliers": float(r["inliers"]), "sw_rival": float(r["rival"]),
              "sw_ratio": float(r["inliers"]) / max(float(r["rival"]), 1.0), "sw_agree": float(r["n_agree"]),
              "sw_rank": float(r["best_rank"]), "sw_from_swin": float(r["best_source"] == "swin"),
@@ -629,7 +654,12 @@ class LGLocalizer:
              "sw_rmse": float(r["rmse"]) if math.isfinite(r["rmse"]) else 99.0, "sw_spread": float(r["spread"]),
              "sw_matches": float(r["matches"]), "sw_inlier_frac": float(r["inliers"]) / max(float(r["matches"]), 1.0),
              "sw_n_verified": float(r["n_verified"]), "sw_dominant": float(bool(r.get("dominant", False))),
-             "log_alt": math.log(max(cam.alt, 1.0)), "tilt_deg": _tilt_deg(cam)}
+             "log_alt": math.log(max(cam.alt, 1.0)), "tilt_deg": _tilt_deg(cam),
+             # diagnostics only (signed; not in any gate's feature list): a systematic offset over correct
+             # answers means the camera calibration (yaw bias / altitude scale) does not fit this dataset
+             "sw_scale": float(r["scale"]), "sw_rot_signed": float(r["rot"]), "sw_pose_used": pose_used}
+        for k, v in (r.get("pose") or {}).items():      # record-only pose variants (grid x / y, corrections)
+            f[f"pose_{k}"] = float(v)
         if rescued is not None:     # the decision before the rescue pass, for offline on/off comparisons
             f.update(sw_rescue_ran=1.0, sw_rescue_n=float(rescued.get("n_extra", 0)),
                      sw_rescue_t=float(rescued.get("t", 0.0)), sw_rescue_nvar=float(rescued.get("n_variant", 0)),

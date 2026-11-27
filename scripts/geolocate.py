@@ -45,7 +45,7 @@ logger = logging.getLogger("geolocate")
 # ---------------------------------------------------------------------------
 def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, resolution: float = 1.0,
             feat_res: float = 2.0, n_orient: int = 9, feat_res_extra=(4.0, 8.0, 16.0),
-            overview_factors=(2, 4, 8, 16, 32)) -> Path:
+            overview_factors=(2, 4, 8, 16, 32), no_index: bool = False) -> Path:
     from scripts.build_reference import find_rasters
     from src.geoloc.refmap import build_feature_cache, build_mosaic, build_overviews
 
@@ -78,6 +78,9 @@ def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, res
             if f_.exists():
                 logger.info("Overviews of %s: %s", f_.name, build_overviews(f_, overview_factors))
     swin_k = int(((cfg.get("hybrid") or {}).get("satwarp") or {}).get("swin_k", 10)) if hybrid else 0
+    if no_index:     # CPU-only stage (mosaics, overviews, CFOG caches); the window indices need a GPU
+        logger.info("Skipping the window indices (--no-index). Wall-clock: %.1f s", time.time() - t0)
+        return mosaic
     if cfg.get("mode") == "swin_lg" or swin_k > 0:   # Swin-Tiny descriptors of every reference window
         from src.geoloc.swin_coarse import build_swin_index
         from src.geoloc.swin_retriever import SwinRetriever
@@ -87,7 +90,9 @@ def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, res
         dev = ("cuda" if torch.cuda.is_available() else "cpu") if dev == "auto" else dev
         retr = SwinRetriever(device=dev, batch_size=int(lg.get("swin_batch_size", 64)),
                              weights_path=str(_abs(lg.get("swin_weights", "weights/swin_tiny_patch4_window7_224.pth"))))
-        build_swin_index(mosaic, retr)
+        from src.geoloc.swin_coarse import SIDES_M, SIDES_M_HIGH
+        all_sides = tuple(SIDES_M) + tuple(SIDES_M_HIGH)     # high sizes: for frames above ~500 m
+        build_swin_index(mosaic, retr, sides=all_sides)
         del retr
         # extra window-descriptor indexes for the candidate re-ranking (hybrid.satwarp.extra_desc)
         for e in (((cfg.get("hybrid") or {}).get("satwarp") or {}).get("extra_desc") or []):
@@ -95,7 +100,7 @@ def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, res
             logger.info("Building %s window index (%s)", e["tag"], e["model"])
             r2 = DescriptorRetriever(e["model"], _abs(e.get("weights")), int(e.get("input_size", 224)), device=dev,
                                      batch_size=int(lg.get("swin_batch_size", 64)))
-            build_swin_index(mosaic, r2, tag=e["tag"])
+            build_swin_index(mosaic, r2, sides=all_sides, tag=e["tag"])
             del r2
     logger.info("Reference preprocessing wall-clock: %.1f s", time.time() - t0)
     return mosaic
@@ -229,6 +234,8 @@ def main() -> int:
     p.add_argument("--reference-dir", type=Path, required=True)
     p.add_argument("--work-dir", type=Path, default=Path("artefacts"))
     p.add_argument("--config", type=Path, default=_ROOT / "configs" / "pipeline_config.yaml")
+    p.add_argument("--no-index", action="store_true",
+                   help="build only the CPU artefacts (mosaics, overviews, caches); a later run adds the indices")
     r = sub.add_parser("run")
     r.add_argument("--reference-dir", type=Path, required=True)
     r.add_argument("--input-dir", type=Path, required=True)
@@ -239,7 +246,7 @@ def main() -> int:
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     if args.cmd == "prepare":
-        prepare(args.reference_dir, args.work_dir, args.config)
+        prepare(args.reference_dir, args.work_dir, args.config, no_index=args.no_index)
         return 0
     return run(args.reference_dir, args.input_dir, args.output, args.work_dir, args.config, args.timeout)
 

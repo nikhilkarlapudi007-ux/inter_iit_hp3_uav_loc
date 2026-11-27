@@ -108,6 +108,31 @@ def branch_diagnostics(dg, r, sig, gx, gy) -> dict:
     return out
 
 
+def _jsonable(v):
+    """numpy / tuples / nested containers -> plain JSON values (for the per-frame trace files)."""
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    if isinstance(v, np.ndarray):
+        return _jsonable(v.tolist()) if v.size <= 20000 else f"<array {v.shape}>"
+    if isinstance(v, (np.floating, float)):
+        f = float(v)
+        return f if math.isfinite(f) else None
+    if isinstance(v, (np.integer, np.bool_)):
+        return v.item()
+    if isinstance(v, (str, int, bool)) or v is None:
+        return v
+    return str(v)
+
+
+def _write_trace(trace_dir: Path, filename: str, payload: dict) -> None:
+    """Everything one frame produced, stage by stage (diag of every branch, candidate lists, fits,
+    timings) plus the inputs it was given and the truth, for offline tracing: scripts/analyze_run.py."""
+    trace_dir.mkdir(parents=True, exist_ok=True)
+    (trace_dir / (Path(filename).stem + ".json")).write_text(json.dumps(_jsonable(payload)), encoding="utf-8")
+
+
 def _checkpoint(path: Path, row: dict) -> None:
     def conv(v):
         if isinstance(v, (np.floating, np.integer, np.bool_)):
@@ -132,20 +157,38 @@ def main() -> int:
     ap.add_argument("--set", nargs="*", default=[],
                     help="overrides key=yaml_value (localizer keys, or lg.<key> for the LightGlue modes)")
     ap.add_argument("--mode", default=None, help="override online.mode (dense | swin_lg | dense_lg)")
+    ap.add_argument("--reference-dir", type=Path, default=None,
+                    help="map artefacts built by `geolocate.py prepare` (mosaic_1m.tif, mosaic_0.5m.tif, caches, "
+                         "indices); overrides online.reference_map and the satwarp mosaic")
+    ap.add_argument("--trace-dir", type=Path, default=None,
+                    help="write one JSON per frame with the full stage-by-stage diagnostics")
+    ap.add_argument("--gt-lat-col", default="lat_gtruth", help="truth latitude column in the metadata CSV")
+    ap.add_argument("--gt-lon-col", default="lon_gtruth", help="truth longitude column in the metadata CSV")
+    ap.add_argument("--preflight-only", action="store_true",
+                    help="resolve the config (map switch, --set), check that every file it needs exists, and exit")
     ap.add_argument("--resume", action="store_true",
                     help="reuse rows already checkpointed in <out>.partial.jsonl (offsets stay identical)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.WARNING)
 
     df = pd.read_csv(args.metadata)
+    for want, col in (("lat_gtruth", args.gt_lat_col), ("lon_gtruth", args.gt_lon_col)):
+        if col not in df:
+            raise SystemExit(f"truth column {col!r} not in {args.metadata}: {list(df.columns)}")
+        if col != want:
+            df[want] = df[col]
     df = df.iloc[args.start::args.every]   # --max-alt is applied per row below (same frames and offsets as full runs)
     if args.limit:
         df = df.head(args.limit)
     config = args.config
-    if args.set or args.mode:
+    if args.set or args.mode or args.reference_dir:
         import tempfile
         import yaml
         cfg = yaml.safe_load(args.config.read_text())
+        if args.reference_dir:
+            from scripts.config_paths import remap_reference
+            for key, old, new in remap_reference(cfg, args.reference_dir):
+                print(f"map switch: {key}: {old} -> {new}", flush=True)
         if args.mode:
             cfg["online"]["mode"] = args.mode
         for kv in args.set:
@@ -160,6 +203,26 @@ def main() -> int:
         tmp = Path(tempfile.mkdtemp()) / "cfg.yaml"
         tmp.write_text(yaml.safe_dump(cfg))
         config = tmp
+    # the exact config this run uses (after the map switch and --set), next to the results
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    (args.out.parent / "config_resolved.yaml").write_text(Path(config).read_text())
+    # pre-flight: every file the config needs must exist before the (slow) model loading starts
+    import yaml as _yaml
+    from scripts.config_paths import preflight
+    rows, missing = preflight(_yaml.safe_load(Path(config).read_text()), Path.cwd())
+    print(f"pre-flight: {len(rows)} files checked, {len(missing)} missing", flush=True)
+    for key, path, ok in rows:
+        if not ok or args.preflight_only:
+            tag = "ok     " if ok else ("optional" if path not in missing else "MISSING")
+            print(f"  {tag} {key}: {path}", flush=True)
+    if not args.images_dir.is_dir() or not args.metadata.is_file():
+        missing.append(f"images {args.images_dir} / metadata {args.metadata}")
+        print(f"  MISSING images dir or metadata: {args.images_dir} {args.metadata}", flush=True)
+    if missing:
+        raise SystemExit(f"pre-flight FAILED: {len(missing)} required file(s) missing (listed above)")
+    if args.preflight_only:
+        print("pre-flight OK", flush=True)
+        return 0
     pipe = OnlinePipeline(config)
     rng = np.random.default_rng(args.seed)
     rows = []
@@ -181,14 +244,25 @@ def main() -> int:
         if r.filename in done:
             rows.append(done[r.filename])
             continue
-        meta = r._asdict()
+        # the pipeline sees the metadata without any truth column, and the simulated prior as lat / lon
+        meta = {k: v for k, v in r._asdict().items()
+                if "gtruth" not in k and k not in ("lat_sc", "lon_sc", args.gt_lat_col, args.gt_lon_col)}
         meta.update(lat=lat_sc, lon=lon_sc)
         t0 = time.perf_counter()
-        res = pipe.run(args.images_dir / r.filename, meta, return_diag=True)
+        try:
+            res = pipe.run(args.images_dir / r.filename, meta, return_diag=True)
+        except Exception as exc:          # one bad frame must not end a multi-hour run
+            import traceback
+            res = dict(status="no_match", diag={"reason": "crash", "error": repr(exc),
+                                                "traceback": traceback.format_exc()})
+            print(f"[{i+1}/{len(df)}] CRASH {r.filename}: {exc!r}", flush=True)
         dt = time.perf_counter() - t0
         sig = sigma_for(r.alt, r.cam_fx)
         row = dict(filename=r.filename, alt=r.alt, status=res["status"], time=dt,
-                   confidence=res.get("confidence", 0.0))
+                   confidence=res.get("confidence", 0.0),
+                   prior_lat=lat_sc, prior_lon=lon_sc,
+                   prior_offset_m=geodesic_m(r.lat_gtruth, r.lon_gtruth, lat_sc, lon_sc),
+                   reason=(res.get("diag") or {}).get("reason", ""))
         lat, lon = res.get("raw_lat", float("nan")), res.get("raw_lon", float("nan"))
         if not math.isnan(lat):
             err = geodesic_m(r.lat_gtruth, r.lon_gtruth, lat, lon)
@@ -197,6 +271,13 @@ def main() -> int:
         # diagnostics (after the decision, never fed back): where was the truth?
         dg = res.get("diag", {}) or {}
         gx, gy = pipe._impl.localizer.map.lonlat_to_xy(r.lon_gtruth, r.lat_gtruth)
+        if args.trace_dir:
+            _write_trace(args.trace_dir, r.filename,
+                         dict(filename=r.filename, meta_given=meta, truth=dict(lat=r.lat_gtruth, lon=r.lon_gtruth,
+                                                                               x=gx, y=gy),
+                              sigma=sig, time=dt, status=res.get("status"), confidence=res.get("confidence"),
+                              answer=dict(lat=res.get("raw_lat"), lon=res.get("raw_lon")),
+                              features=res.get("features", {}), diag=dg))
         if pipe.mode.endswith("_lg") or pipe.mode == "hybrid":
             row.update(lg_truth_diagnostics(pipe._impl.localizer.tiles, dg, gx, gy))
             row.update(branch_diagnostics(dg, r, sig, gx, gy))

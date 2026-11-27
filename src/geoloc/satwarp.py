@@ -31,6 +31,15 @@ import numpy as np
 from src.geoloc.geometry import CameraFrame, pixel_to_ground_homography
 
 
+def _r(v, nd: int):
+    """Rounded float for the per-fit diagnostics record; None when missing or not finite."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return round(v, nd) if math.isfinite(v) else None
+
+
 def _grid_rotation(gamma_deg: float) -> np.ndarray:
     a = math.radians(gamma_deg)
     c, s = math.cos(a), math.sin(a)
@@ -56,7 +65,9 @@ class SatWarp:
     def __init__(self, mosaic_path: str, engine, pad: float = 1.5, upscale: float = 2.0,
                  ransac_px: float = 3.0, scale_range=(0.80, 1.25), max_rot_deg: float = 10.0,
                  min_matches: int = 6, early_stop: Optional[Dict[str, Any]] = None,
-                 max_keypoints: Optional[int] = None, dominant: Optional[Dict[str, Any]] = None) -> None:
+                 max_keypoints: Optional[int] = None, dominant: Optional[Dict[str, Any]] = None,
+                 pose_record: bool = False, render_blur_px: float = 0.0, src_px_per_px: float = 2.0,
+                 pose_variants=None) -> None:
         import rasterio
         self.ds = rasterio.open(mosaic_path)
         self.res = abs(self.ds.transform.a)
@@ -75,6 +86,20 @@ class SatWarp:
         # farther than max(3 sigma, 25 m), counts as geometry-OK in the decision.
         self.max_kp = int(max_keypoints) if max_keypoints else None
         self.dominant = dict(dominant) if dominant else None
+        # experiments (docs/POKHRAN_ANALYSIS.md), all off by default = v6b:
+        # pose_record: keep each fit's matches and record the camera-pose variants of the winning fit
+        #   (src/geoloc/pose_refine.py) next to the answer; the answer itself is unchanged.
+        # render_blur_px: extra Gaussian blur (render pixels) of the satellite render, to bring its detail
+        #   down to the thermal frame's at high altitude.  src_px_per_px: satellite source pixels read per
+        #   thermal pixel (pyramid level; 2 = v6b).
+        self.pose_record = bool(pose_record)
+        self.pose_variants = list(pose_variants) if pose_variants else None     # None = all (record mode)
+        if self.pose_record:
+            from src.geoloc.pose_refine import warm_up
+            warm_up()
+        self.render_blur_px = float(render_blur_px)
+        self.src_px_per_px = float(src_px_per_px)
+        self._pose_ctx = None
 
     # ------------------------------------------------------------------
     def _features(self, img_u8: np.ndarray, valid: np.ndarray) -> Dict[str, Any]:
@@ -111,7 +136,12 @@ class SatWarp:
         from fine_engine import normalize_thermal_16bit
         if invert:
             raw = (int(raw.max()) + int(raw.min()) - raw.astype(np.int64)).astype(raw.dtype)
-        u8 = normalize_thermal_16bit(raw)
+        if getattr(self, "thermal_prep", "kit") == "plain":     # experiment: percentile stretch only (no bilateral / CLAHE)
+            f32 = raw.astype(np.float32)
+            p1, p99 = np.percentile(f32, (1.0, 99.0))
+            u8 = (np.clip((f32 - p1) / max(float(p99 - p1), 1e-5), 0.0, 1.0) * 255.0).astype(np.uint8)
+        else:
+            u8 = normalize_thermal_16bit(raw)
         und = cv2.undistort(u8, cam.K, cam.dist) if np.any(cam.dist) else u8
         valid = (cv2.undistort(np.full(u8.shape, 255, np.uint8), cam.K, cam.dist) > 250
                  if np.any(cam.dist) else np.ones(u8.shape, bool))
@@ -119,6 +149,7 @@ class SatWarp:
             return None
         und = und.copy()
         und[~valid] = int(und[valid].mean())
+        self._pose_ctx = (cam, gamma_deg)
         H_i2g = _grid_rotation(gamma_deg) @ pixel_to_ground_homography(cam)   # undistorted px -> grid (E,N) m
         h, w = und.shape
         Wv, Hv = int(round(w * self.pad)), int(round(h * self.pad))
@@ -146,7 +177,7 @@ class SatWarp:
         # resolution that still gives >= 2 source pixels per thermal pixel.  With internal
         # overviews this is a cheap decimated read at any altitude (100 m: native 0.5 m;
         # 1000 m: 2 m; 3000 m: 4 m); without overviews rasterio decimates on the fly.
-        f = pyramid_factor(q["gsd"], self.res)
+        f = pyramid_factor(q["gsd"], self.res, self.src_px_per_px)
         res = self.res * f
         margin = 4 * res
         x0, x1 = cx + gc[:, 0].min() - margin, cx + gc[:, 0].max() + margin
@@ -184,6 +215,8 @@ class SatWarp:
         if rmask.mean() < 0.3:
             return None
         render[~rmask] = int(render[rmask].mean())
+        if self.render_blur_px > 0:
+            render = cv2.GaussianBlur(render, (0, 0), self.render_blur_px)
         return render, rmask
 
     def verify(self, q, cx: float, cy: float) -> Dict[str, Any]:
@@ -235,6 +268,8 @@ class SatWarp:
                                 and inl.sum() >= int(dom.get("min_inliers", 60)))
         if out["rot_loose"]:
             out["dom_ratio"] = float(dom.get("ratio", 4.0))
+        if self.pose_record:   # kept for SatWarp._pose (never serialised: the fit records are explicit tuples)
+            out["_m"] = (np.asarray(a, float), g1.astype(float), inl, A.astype(float), float(thr), float(cx), float(cy))
         if inl.sum() >= 3:   # spread of inliers (ground m): guards against clustered spurious matches
             out["spread"] = float(np.sqrt(np.prod(np.maximum(np.std(g0[inl], axis=0), 1e-3))))
         return out
@@ -270,14 +305,34 @@ class SatWarp:
                                    # per-candidate record (rank, inliers, geometry ok, x, y, matches) for
                                    # offline studies of list depth and early stopping
                                    fits=[(f["rank"], f["inliers"], bool(f["geom_ok"]), round(f["x"], 1),
-                                          round(f["y"], 1), f["matches"]) for f in fits])
+                                          round(f["y"], 1), f["matches"], _r(f.get("scale"), 4), _r(f.get("rot"), 2)) for f in fits])
         self._last = (q, fits)        # v5: kept for an optional rescue pass (SatWarp.rescue)
         dec = self._decide(fits, sigma_m)
         if dec is None:
             out["reason"] = "no_valid_fit"
             return out
         out.update(ok=True, **dec)
+        if self.pose_record:
+            out["pose"] = self._pose(fits, dec)
         return out
+
+    def _pose(self, fits: Sequence[Dict[str, Any]], dec: Dict[str, Any]) -> Dict[str, float]:
+        """Record-only: camera-pose variants (pose_refine.VARIANTS) of the winning fit's matches."""
+        try:
+            from src.geoloc.pose_refine import record_variants
+            best = next((f for f in fits if f.get("rank") == dec["best_rank"] and f.get("inliers") == dec["inliers"]
+                         and f.get("source") == dec["best_source"] and "_m" in f), None)
+            if best is None or self._pose_ctx is None:
+                return {}
+            t0 = time.perf_counter()
+            a, g1, inl, A, thr, cx, cy = best["_m"]
+            cam, gamma = self._pose_ctx
+            rec = record_variants(cam, gamma, a, g1, inl, A, thr, cx, cy, only=self.pose_variants)
+            rec["fit_x"], rec["fit_y"] = float(best["x"]), float(best["y"])      # this fit alone (before averaging)
+            rec["t"] = time.perf_counter() - t0
+            return rec
+        except Exception as exc:       # noqa: BLE001  (diagnostics must never break the localiser)
+            return {"error": 1.0}
 
     def rescue(self, candidates: Sequence[Dict[str, Any]], sigma_m: float, deadline: float,
                top: int = 3, step_m: float = 4.0, variants: Optional[Sequence[Dict[str, Any]]] = None,
@@ -331,9 +386,11 @@ class SatWarp:
         dec = self._decide(list(fits) + extra, sigma_m)
         out.update(n_extra=len(extra), n_variant=n_var, t=time.perf_counter() - t0,
                    extra_fits=[(f["rank"], f["inliers"], bool(f["geom_ok"]), round(f["x"], 1), round(f["y"], 1),
-                                f["matches"]) for f in extra])
+                                f["matches"], _r(f.get("scale"), 4), _r(f.get("rot"), 2)) for f in extra])
         if dec is not None:
             out.update(ok=True, **dec)
+            if self.pose_record:
+                out["pose"] = self._pose(list(fits) + extra, dec)
         return out
 
     @staticmethod

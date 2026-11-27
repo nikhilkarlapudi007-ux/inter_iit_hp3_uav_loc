@@ -17,3 +17,7 @@ weights/convnext_tiny_timm.pth
 # v5 experiments: downloaded third-party code and weights (see docs/V5_EXPERIMENTS.md)
 /third_party
 weights/v5/*.ckpt
+weights/swin_tiny_patch4_window7_224.safetensors
+# HPC run outputs and local copies (see docs/HPC_RUNBOOK.md)
+hpc_results/
+COMMIT

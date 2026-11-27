@@ -22,6 +22,23 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 import timm
 
 
+def load_weights_file(path: str) -> dict:
+    """State dict from a ``.pth`` (torch.save) or a ``.safetensors`` file.  When ``path`` (e.g. the
+    configured ``weights/swin_tiny_patch4_window7_224.pth``) is missing but the same name with
+    ``.safetensors`` exists, that file is used: it is timm's public ImageNet checkpoint
+    (huggingface.co/timm/swin_tiny_patch4_window7_224.ms_in1k, ``model.safetensors``)."""
+    p = str(path)
+    if not os.path.exists(p):
+        alt = os.path.splitext(p)[0] + ".safetensors"
+        if os.path.exists(alt):
+            p = alt
+    if p.endswith(".safetensors"):
+        from safetensors.torch import load_file
+        return load_file(p, device="cpu")
+    sd = torch.load(p, map_location="cpu", weights_only=True)
+    return sd.get("model", sd.get("state_dict", sd))
+
+
 class SwinTinyEncoder(nn.Module):
     """Swin Transformer (Tiny) backbone for cross-modal structural feature extraction."""
 
@@ -33,8 +50,7 @@ class SwinTinyEncoder(nn.Module):
             num_classes=0
         )
         if weights_path:  # HP3-INTEGRATION: offline load of the same ImageNet weights
-            sd = torch.load(weights_path, map_location="cpu", weights_only=True)
-            sd = sd.get("model", sd.get("state_dict", sd))
+            sd = load_weights_file(weights_path)
             missing, _ = self.backbone.load_state_dict(sd, strict=False)
             if missing:
                 raise RuntimeError(f"Swin checkpoint is missing {len(missing)} tensors: {missing[:5]}")

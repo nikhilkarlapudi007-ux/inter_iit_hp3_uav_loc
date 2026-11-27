@@ -32,6 +32,9 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 SIDES_M = (150, 210, 300, 420, 590)   # covers 320x256 px frames at 100-350 m (side ~ 1.5 h)
+# High-altitude window sizes (same sqrt(2) steps): 320x256 px frames at ~500-3000 m. Built by
+# `geolocate.py prepare`; used only when hybrid.satwarp.window_sides lists them (v6b: SIDES_M only).
+SIDES_M_HIGH = (830, 1170, 1650, 2330, 3300, 4650)
 MIN_WINDOW_VALID = 0.6
 
 

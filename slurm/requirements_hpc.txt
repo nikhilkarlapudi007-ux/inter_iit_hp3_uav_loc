@@ -1,0 +1,17 @@
+# Python packages for the HPC env. torch 2.6.0 on PyPI (Linux) is the CUDA 12.4 build, as on the laptop
+# that produced the v6b numbers; pinned here so timm / kornia cannot pull a newer torch.
+torch==2.6.0
+torchvision==0.21.0
+numpy==2.2.6
+timm>=1.0,<1.1
+kornia>=0.7,<1
+opencv-python-headless
+rasterio
+pyproj
+pandas
+pyyaml
+scipy
+affine
+safetensors
+matplotlib
+pytest
