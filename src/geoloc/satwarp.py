@@ -364,13 +364,16 @@ class SatWarp:
         n_var = 0
         if variants and variant_top > 0 and raw is not None and cam is not None:
             vdl = variant_deadline or deadline
-            up0, kp0 = self.up, self.max_kp
+            up0, kp0, bl0, sr0 = self.up, self.max_kp, self.render_blur_px, self.src_px_per_px
             try:
                 for spec in variants:
                     if time.perf_counter() > vdl:
                         break
                     self.up = float(spec.get("upscale", up0))
                     self.max_kp = int(spec["keypoints"]) if spec.get("keypoints") else kp0
+                    # v7 round 4: render blur / satellite pyramid level per variant (missing = the main pass's)
+                    self.render_blur_px = float(spec.get("blur", bl0))
+                    self.src_px_per_px = float(spec.get("src", sr0))
                     qv = self.prepare_query(raw, cam, gamma_deg, invert=bool(spec.get("invert", False)))
                     if qv is None:
                         continue
@@ -382,7 +385,7 @@ class SatWarp:
                         v.update(rank=i, source=str(c.get("source", "dense")) + "_" + tag)
                         extra.append(v); n_var += 1
             finally:
-                self.up, self.max_kp = up0, kp0
+                self.up, self.max_kp, self.render_blur_px, self.src_px_per_px = up0, kp0, bl0, sr0
         dec = self._decide(list(fits) + extra, sigma_m)
         out.update(n_extra=len(extra), n_variant=n_var, t=time.perf_counter() - t0,
                    extra_fits=[(f["rank"], f["inliers"], bool(f["geom_ok"]), round(f["x"], 1), round(f["y"], 1),

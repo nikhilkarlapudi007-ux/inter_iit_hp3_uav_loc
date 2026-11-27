@@ -164,3 +164,12 @@ up3 +117 / -42 / -36 / +111. blur1 is adopted, up3 is not. blur1 answers 12 fram
 2. Weak spot: >= 2000 m drops to 24.7 % (32 frames, noisy). v7 = `configs/pipeline_config_v7.yaml`.
 Note: job 102667 finished its benchmark and was killed (signal 9) in the analysis step; bench jobs now
 request 96 GB.
+
+## 8. Round 4 (high altitude, `slurm/submit_round4.sh`, configs in `configs/exp/`)
+
+The v6 second-look pass (inverted image + 1.5x upscale on the first 5 candidates when satwarp declines) ran
+on 71 v7 frames and produced 4 answers; the probe measured both inputs as harmful. The pass now accepts
+`blur` and `src` per variant (render blur, satellite pyramid level). Candidates on top of v7: r4_novar (no
+pass), r4_up3 (3x), r4_up3src1 (3x + 1 source px, 4 s), r4_win (window indices up to 4650 m, E3).
+Tested locally: with the main pass forced to fail, the 3x variant found the true place (158 inliers, 12.7 m)
+and the matcher state was restored.
