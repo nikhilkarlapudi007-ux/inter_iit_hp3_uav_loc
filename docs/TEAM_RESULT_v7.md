@@ -15,65 +15,82 @@ Background and every intermediate result: `docs/POKHRAN_ANALYSIS.md`.
 both computed from each image alone. A teammate's independent v6b run on a laptop (seeds 23-26: 3258)
 agrees with our v6b figure, so the setup is sound.
 
-## 2. Results by altitude
+## 2. v7 results by altitude band (organisers' bands)
 
-Organisers' bands:
+| Altitude band | Frames | Accuracy | Answered | Points per answer | Median error | p90 error | sigma | +10 / +6 / +3 | Wrong | v6b accuracy |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **All** | 500 | 75.6 % | 88.4 % | 8.6 | 9.9 m | 23.7 m | 13.2 m | 295 / 130 / 17 | 0 | 65.9 % |
+| 0-300 m | 110 | 85.9 % | 100.0 % | 8.6 | 6.3 m | 14.9 m | 8.5 m | 75 / 30 / 5 | 0 | 81.5 % |
+| 300-1000 m | 199 | 83.5 % | 96.5 % | 8.7 | 8.5 m | 17.2 m | 12.3 m | 128 / 63 / 1 | 0 | 72.0 % |
+| 1000-2000 m | 159 | 68.9 % | 81.1 % | 8.5 | 17.5 m | 39.9 m | 22.0 m | 88 / 31 / 10 | 0 | 55.0 % |
+| >= 2000 m | 32 | 24.7 % | 34.4 % | 7.2 | 41.2 m | 57.5 m | 30.9 m | 4 / 6 / 1 | 0 | 29.1 % |
 
-| Band | Frames | v6b | v7 | v7 answered | v7 wrong |
-|---|---|---|---|---|---|
-| 0-300 m | 110 | 81.5 % | **85.9 %** | 100 % | 0 |
-| 300-1000 m | 199 | 72.0 % | **83.5 %** | 96.5 % | 0 |
-| 1000-2000 m | 159 | 55.0 % | **68.9 %** | 81.1 % | 0 |
-| >= 2000 m | 32 | 29.1 % | 24.7 % | 34.4 % | 0 |
+Accuracy = points / (10 x frames), the PS score (x 60 for the /60 scale). Answered = share of frames with a
+match. Points per answer = mean points of the answered frames. Errors are over answered frames. sigma =
+sqrt(8^2 + (3 x altitude / focal length)^2), the PS scoring unit (+10 within 1 sigma, +6 within 2, +3 within
+4, 0 within 8, -20 beyond).
 
-Finer bands (v7):
+## 3. v7 results in finer altitude bands
 
-| Altitude | Frames | v7 score | v6b score | Answered | Median error | sigma | Within 1 sigma | Wrong |
-|---|---|---|---|---|---|---|---|---|
-| 0-150 m | 40 | 81.8 % | 75.8 % | 100.0 % | 7.4 m | 8.2 m | 60 % | 0 |
-| 150-200 m | 21 | 74.3 % | 70.0 % | 100.0 % | 11.4 m | 8.4 m | 43 % | 0 |
-| 200-300 m | 49 | 94.3 % | 91.2 % | 100.0 % | 5.2 m | 9.0 m | 86 % | 0 |
-| 300-500 m | 68 | 88.5 % | 75.6 % | 98.5 % | 6.8 m | 10.0 m | 75 % | 0 |
-| 500-700 m | 66 | 86.7 % | 75.6 % | 100.0 % | 8.7 m | 12.5 m | 67 % | 0 |
-| 700-1000 m | 65 | 74.9 % | 64.5 % | 90.8 % | 11.6 m | 14.2 m | 58 % | 0 |
-| 1000-1250 m | 50 | 72.0 % | 61.6 % | 84.0 % | 11.6 m | 18.0 m | 71 % | 0 |
-| 1250-1500 m | 54 | 76.1 % | 64.6 % | 88.9 % | 17.0 m | 21.9 m | 69 % | 0 |
-| 1500-1750 m | 28 | 66.4 % | 48.2 % | 75.0 % | 20.5 m | 23.9 m | 71 % | 0 |
-| 1750-2000 m | 27 | 51.5 % | 30.4 % | 66.7 % | 22.4 m | 28.9 m | 56 % | 0 |
-| >= 2000 m | 32 | 24.7 % | 29.1 % | 34.4 % | 41.2 m | 30.9 m | 36 % | 0 |
+| Altitude band | Frames | Accuracy | Answered | Points per answer | Median error | p90 error | sigma | +10 / +6 / +3 | Wrong | v6b accuracy |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 100-150 m | 40 | 81.8 % | 100.0 % | 8.2 | 7.4 m | 14.1 m | 8.2 m | 24 / 13 / 3 | 0 | 75.8 % |
+| 150-200 m | 21 | 74.3 % | 100.0 % | 7.4 | 11.4 m | 16.5 m | 8.4 m | 9 / 10 / 2 | 0 | 70.0 % |
+| 200-300 m | 49 | 94.3 % | 100.0 % | 9.4 | 5.2 m | 10.6 m | 9.0 m | 42 / 7 / 0 | 0 | 91.2 % |
+| 300-400 m | 34 | 88.8 % | 97.1 % | 9.2 | 6.8 m | 14.5 m | 9.5 m | 26 / 7 / 0 | 0 | 77.4 % |
+| 400-500 m | 34 | 88.2 % | 100.0 % | 8.8 | 7.3 m | 12.0 m | 10.1 m | 24 / 10 / 0 | 0 | 73.8 % |
+| 500-700 m | 66 | 86.7 % | 100.0 % | 8.7 | 8.7 m | 14.9 m | 12.5 m | 44 / 22 / 0 | 0 | 75.6 % |
+| 700-850 m | 49 | 83.9 % | 100.0 % | 8.4 | 9.6 m | 21.2 m | 14.0 m | 30 / 18 / 1 | 0 | 72.2 % |
+| 850-1000 m | 16 | 47.5 % | 62.5 % | 7.6 | 16.9 m | 20.0 m | 15.5 m | 4 / 6 / 0 | 0 | 40.6 % |
+| 1000-1250 m | 50 | 72.0 % | 84.0 % | 8.6 | 11.6 m | 32.9 m | 18.0 m | 30 / 8 / 4 | 0 | 61.6 % |
+| 1250-1500 m | 54 | 76.1 % | 88.9 % | 8.6 | 17.0 m | 34.9 m | 21.9 m | 33 / 12 / 3 | 0 | 64.6 % |
+| 1500-1750 m | 28 | 66.4 % | 75.0 % | 8.9 | 20.5 m | 28.6 m | 23.9 m | 15 / 6 / 0 | 0 | 48.2 % |
+| 1750-2000 m | 27 | 51.5 % | 66.7 % | 7.7 | 22.4 m | 65.9 m | 28.9 m | 10 / 5 / 3 | 0 | 30.4 % |
+| >= 2000 m | 32 | 24.7 % | 34.4 % | 7.2 | 41.2 m | 57.5 m | 30.9 m | 4 / 6 / 1 | 0 | 29.1 % |
 
-sigma = sqrt(8^2 + (3 x altitude / focal length)^2), the PS scoring unit. Every band improved except >= 2000 m
-(32 frames from a few flights, 4 frames' worth of difference): that band is the target of round 4 (section 7).
+(The lowest frame is at 100.6 m, so there is no 0-100 m band.) Every band improved over v6b except
+>= 2000 m (32 frames from a few flights; 4 frames' worth of difference), which is the target of round 4.
+The 850-1000 m dip (16 frames) is the same high-contrast flights as the declines above 1500 m.
 
-## 3. Where the points are lost
+## 4. Where the points were lost (v7)
 
-| Cause | v6b frames | v6b points lost | v7 frames | v7 points lost |
+**The 1219 lost points** (v6b: 1704)
+
+| Cause | Frames | Points lost | v6b frames | v6b points lost |
 |---|---|---|---|---|
-| Answered at 1-2 sigma (+6 instead of +10) | 194 | 776 | 130 | 520 |
-| Answered at 2-4 sigma (+3) | 34 | 238 | 17 | 119 |
-| Answered at 4-8 sigma (0) | 1 | 10 | 0 | 0 |
-| **Precision total** | 229 | **1024** | 147 | **639** |
-| Not answered: < 15 matching points at the right place | 53 | 530 | 42 | 420 |
-| Not answered: a branch had the right place, the rules declined | 10 | 100 | 11 | 110 |
-| Not answered: right place never a candidate | 5 | 50 | 5 | 50 |
-| **No-answer total** | 68 | **680** | 58 | **580** |
+| Answered at 1-2 sigma (+6) | 130 | 520 | 194 | 776 |
+| Answered at 2-4 sigma (+3) | 17 | 119 | 34 | 238 |
+| Answered at 4-8 sigma (0) | 0 | 0 | 1 | 10 |
+| **Precision total** | **147** | **639 (52 %)** | 229 | 1024 (60 %) |
+| Not answered, matcher found < 15 inliers at the truth | 42 | 420 | 53 | 530 |
+| Not answered, a branch had the right place but was declined | 11 | 110 | 10 | 100 |
+| Not answered, the right place was never a candidate | 5 | 50 | 5 | 50 |
+| **No-answer total** | **58** | **580 (48 %)** | 68 | 680 (40 %) |
 | Wrong answers (-20 each) | 0 | 0 | 0 | 0 |
-| **Total lost** | | **1704** | | **1219** |
+
+**Points lost by altitude band** (v7):
+
+| Altitude band | Frames | Points lost | to precision | to no answer | to wrong answers | share of all lost |
+|---|---|---|---|---|---|---|
+| 0-300 m | 110 | 155 | 155 | 0 | 0 | 13 % |
+| 300-1000 m | 199 | 329 | 259 | 70 | 0 | 27 % |
+| 1000-2000 m | 159 | 494 | 194 | 300 | 0 | 41 % |
+| >= 2000 m | 32 | 241 | 31 | 210 | 0 | 20 % |
 
 What this says about each stage:
 
-- **Coarse search (CFOG + FFT over the 5 km disc)**: works. In only 5 of 500 frames the right place never
-  became a candidate. In most unanswered frames it is the first candidate.
+- **Coarse search (CFOG + FFT over the 5 km disc)**: works. The right place is almost always a candidate,
+  usually the first one.
 - **Matcher (satwarp: SuperPoint + LightGlue against the satellite rendered into the camera view)**: the main
-  remaining loss. The unanswered frames are almost all above 700 m from the "high-contrast" flights (thermal
-  1-99 % range above 1100): soft, low-detail thermal images where few points match.
+  remaining loss, mostly above 1000 m (510 of the 580 no-answer points) on the "high-contrast" flights
+  (thermal 1-99 % range above 1100): soft, low-detail thermal images where few points match.
 - **Decision rules**: 0 wrong answers in 500 at v6b and v7. They decline 11 frames that a branch had right
   (110 points); loosening them is not worth the -20 risk.
-- **Position estimate**: was the biggest loss (1024); v7 cut it to 639.
+- **Position estimate**: was the biggest loss (1024); v7 cut it to 639, now spread over all altitudes.
 
-## 4. What changed in v7
+## 5. What changed in v7
 
-### 4.1 Position from a camera-pose fit (+342 points)
+### 5.1 Position from a camera-pose fit (+342 points)
 
 satwarp matches the thermal frame to the satellite and fits a "similarity" (shift, scale, rotation on the
 ground). That fit takes the drone's pitch and roll from the metadata as exact. On Pokhran they are not: the
@@ -88,14 +105,14 @@ by more than max(3 sigma, 25 m). Config: `hybrid.satwarp.pose_answer: p05_in`.
 
 Result: answers within 1 sigma 47 % -> 64 %; median error 13.7 m -> 10 m; the same frames answered.
 
-### 4.2 1 px blur of the satellite render (+143 points)
+### 5.2 1 px blur of the satellite render (+143 points)
 
 The satellite render is sharper than the thermal frame. A 1 px Gaussian blur before SuperPoint gives more
 matches at the right place and fewer at wrong places (probe: 281 vs 263 frames accepted, decoys fooling the
 rule 9 vs 15). Config: `hybrid.satwarp.render_blur_px: 1.0`. Result: 10 more frames answered, also faster
 (3.1 s vs 3.6 s mean), because strong matches let satwarp stop earlier.
 
-## 5. How we checked it is not tuned to Pokhran
+## 6. How we checked it is not tuned to Pokhran
 
 1. **Method**: no constant was fitted to Pokhran. Each frame estimates its own pose from its own matches. The
    only setting (0.5 deg prior width) changes little: with no prior at all the gain is still +262.
@@ -115,7 +132,7 @@ rule 9 vs 15). Config: `hybrid.satwarp.render_blur_px: 1.0`. Result: 10 more fra
 
 5. **PS rules**: one image at a time, nothing carried between images, no extra time, no new data or models.
 
-## 6. Other findings
+## 7. Other findings
 
 - **Camera calibration**: the Dahisar calibration file (yaw -1 deg, height x1.05, pitch +0.3, roll -0.95) is
   wrong for the Pokhran camera: the fits show yaw +1.9 deg and height x1.025, and the intrinsics differ
@@ -129,7 +146,7 @@ rule 9 vs 15). Config: `hybrid.satwarp.render_blur_px: 1.0`. Result: 10 more fra
 - **Existing second-look pass** (v6: inverted image and 1.5x upscale on the first 5 candidates when nothing
   is accepted): ran on 71 frames, produced 4 answers. Both of its inputs measured poorly in the probe.
 
-## 7. Timing
+## 8. Timing
 
 | Stage | Mean | 95 % |
 |---|---|---|
@@ -143,7 +160,7 @@ Answered frames take 2.4 s on average, declined frames 8.6 s. **These are H100 t
 (final) is much slower; please run v7 on the Orin Nano 8 GB and note the time per frame and the peak memory.
 The Orin Nano is slower than the Orin NX 16 GB, so it is a conservative test.
 
-## 8. Running now (round 4, high altitude) and next
+## 9. Running now (round 4, high altitude) and next
 
 Round 4 compares on top of v7 (Set A + B each, one table):
 
@@ -158,7 +175,7 @@ Next: timing and memory on the Jetson and with the official harness (midterm fee
 100 x 100 km map (Pokhran's 54.8 x 52 km took 1 h 50 min and about 20 GB); package v7 in the container
 (it still holds the midterm pipeline).
 
-## 9. How to run v7
+## 10. How to run v7
 
 ```bash
 python scripts/dev_benchmark.py --config configs/pipeline_config_v7.yaml --reference-dir <map folder from geolocate.py prepare> \
