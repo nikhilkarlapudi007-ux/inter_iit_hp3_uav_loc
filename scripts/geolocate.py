@@ -118,13 +118,14 @@ def _load_online(config: Path | None) -> dict:
     return yaml.safe_load(Path(config).read_text()).get("online", {})
 
 
-def _worker(config_path: str, mosaic: str, conn) -> None:
+def _worker(config_path: str, mosaic: str, conn, time_limit: bool = False) -> None:
     import yaml
 
     from src.pipeline import OnlinePipeline
 
     cfg = yaml.safe_load(Path(config_path).read_text())
     cfg["online"]["reference_map"] = mosaic
+    cfg["online"]["time_limit"] = bool(time_limit)
     for key in ("confidence_model", "camera_calibration"):
         cfg["online"]["localizer"][key] = _abs(cfg["online"]["localizer"].get(key))
     for key in ("weights", "swin_weights", "confidence_model"):
@@ -153,21 +154,21 @@ def _worker(config_path: str, mosaic: str, conn) -> None:
 
 
 class _Runner:
-    def __init__(self, config: Path, mosaic: Path) -> None:
-        self.config, self.mosaic = str(config), str(mosaic)
+    def __init__(self, config: Path, mosaic: Path, time_limit: bool = False) -> None:
+        self.config, self.mosaic, self.time_limit = str(config), str(mosaic), bool(time_limit)
         self._start()
 
     def _start(self) -> None:
         ctx = mp.get_context("spawn")
         self.conn, child = ctx.Pipe()
-        self.proc = ctx.Process(target=_worker, args=(self.config, self.mosaic, child), daemon=True)
+        self.proc = ctx.Process(target=_worker, args=(self.config, self.mosaic, child, self.time_limit), daemon=True)
         self.proc.start()
         if not self.conn.poll(600) or self.conn.recv() != "ready":
             raise RuntimeError("worker failed to start")
 
     def run(self, image_path: str, meta: dict, timeout: float) -> dict:
         self.conn.send((image_path, meta))
-        if self.conn.poll(timeout):
+        if self.conn.poll(timeout):          # timeout None: wait as long as the frame takes
             return self.conn.recv()
         logger.warning("timeout on %s -> no_match; restarting worker", image_path)
         self.proc.kill()
@@ -195,13 +196,19 @@ def _find_metadata(input_dir: Path) -> Path:
     raise SystemExit(f"cannot find the metadata CSV in {input_dir}")
 
 
+def _config_time_limit(config: Path) -> bool:
+    import yaml
+    return bool((yaml.safe_load(Path(config).read_text()).get("online") or {}).get("time_limit", False))
+
+
 def run(reference_dir: Path, input_dir: Path, output: Path, work_dir: Path, config: Path,
-        timeout: float) -> int:
+        timeout, time_limit: bool = False) -> int:
+    """``timeout`` None = no per-image kill (no time limit)."""
     import pandas as pd
 
     mosaic = prepare(reference_dir, work_dir, config)
     meta_df = pd.read_csv(_find_metadata(input_dir))
-    runner = _Runner(config, mosaic)
+    runner = _Runner(config, mosaic, time_limit)
     output.parent.mkdir(parents=True, exist_ok=True)
     n_match = 0
     t_all = time.time()
@@ -244,14 +251,19 @@ def main() -> int:
     r.add_argument("--output", type=Path, required=True)
     r.add_argument("--work-dir", type=Path, default=Path("artefacts"))
     r.add_argument("--config", type=Path, default=_ROOT / "configs" / "pipeline_config.yaml")
-    r.add_argument("--timeout", type=float, default=29.0, help="hard per-image limit (PS: 30 s)")
+    r.add_argument("--time-limit", action="store_true",
+                   help="turn the 30 s plan on (online.time_limit) and kill a frame after --timeout s; "
+                        "default: no time limit, every frame runs to the end")
+    r.add_argument("--timeout", type=float, default=29.0, help="hard per-image limit with --time-limit (PS: 30 s)")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     if args.cmd == "prepare":
         bands = [int(b) for b in args.bands.split(",")] if args.bands else None
         prepare(args.reference_dir, args.work_dir, args.config, no_index=args.no_index, bands=bands)
         return 0
-    return run(args.reference_dir, args.input_dir, args.output, args.work_dir, args.config, args.timeout)
+    limit = args.time_limit or _config_time_limit(args.config)
+    return run(args.reference_dir, args.input_dir, args.output, args.work_dir, args.config,
+               args.timeout if limit else None, time_limit=limit)
 
 
 if __name__ == "__main__":

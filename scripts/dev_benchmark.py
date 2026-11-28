@@ -168,6 +168,9 @@ def main() -> int:
                     help="night proxy: every thermal frame brightness-inverted (max + min - value) before the run")
     ap.add_argument("--preflight-only", action="store_true",
                     help="resolve the config (map switch, --set), check that every file it needs exists, and exit")
+    ap.add_argument("--time-limit", action="store_true",
+                    help="turn the 30 s plan on (online.time_limit: true); default: the config's setting "
+                         "(missing = no time limit)")
     ap.add_argument("--resume", action="store_true",
                     help="reuse rows already checkpointed in <out>.partial.jsonl (offsets stay identical)")
     args = ap.parse_args()
@@ -195,7 +198,7 @@ def main() -> int:
     if args.limit:
         df = df.head(args.limit)
     config = args.config
-    if args.set or args.mode or args.reference_dir:
+    if args.set or args.mode or args.reference_dir or args.time_limit:
         import tempfile
         import yaml
         cfg = yaml.safe_load(args.config.read_text())
@@ -205,6 +208,8 @@ def main() -> int:
                 print(f"map switch: {key}: {old} -> {new}", flush=True)
         if args.mode:
             cfg["online"]["mode"] = args.mode
+        if args.time_limit:
+            cfg["online"]["time_limit"] = True
         for kv in args.set:
             k, v = kv.split("=", 1)
             path = k.split(".")

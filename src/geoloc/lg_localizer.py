@@ -48,6 +48,7 @@ CAMERA = ["alt", "yaw", "pitch", "roll", "cam_fx", "cam_fy", "cam_cx", "cam_cy",
 _Row = collections.namedtuple("_Row", ["filename"] + CAMERA)
 
 # Frozen "A" profile from hp3_midterm_team/runtime.py (unchanged).
+UNLIMITED_S = 1e9            # "no time limit" (online.time_limit false): a deadline that is never reached
 KIT_A = dict(fine_budget_s=20.0, margin_s=1., verification_reserve_s=6., extract_resize=1024,
              tile_keypoints=2048, crop_keypoints=1024, memory_tiles=16, sat_bands=None,
              share_query_features=False, clip_origins=False, source="both", fft_window_size_m=0,
@@ -209,6 +210,12 @@ class LGLocalizer:
             self.dense.confidence_fn = load_confidence_model(self.hy["v2_confidence_model"])
             if v2_th is not None:
                 self.dense.cfg.min_confidence = v2_th
+        # online.time_limit (29 Nov 2026): False / missing = NO time limit, every stage and candidate runs to
+        # the end; True = the 30 s plan (total_budget_s, branch caps, v2 / LightGlue budgets) as before.
+        self.time_limit = bool(cfg.get("time_limit", False))
+        if not self.time_limit:
+            self.total_budget_s = UNLIMITED_S
+            self.dense.cfg.time_budget_s = UNLIMITED_S
 
     def _window_sides(self):
         """Window-index sizes (m) used at query time. Default = the v6b sizes (150-590 m); a config can add
@@ -277,7 +284,8 @@ class LGLocalizer:
         if not coarse["tiles"] and not coarse.get("peaks"):
             return dict(status="no_match", diag={**diag, "reason": "outside_map"})
         if not self.hybrid:
-            b = self._branch_lg(image_path, meta, coarse, cam, min(KIT_A["fine_budget_s"], self.total_budget_s - t_coarse))
+            fb = KIT_A["fine_budget_s"] if self.time_limit else UNLIMITED_S
+            b = self._branch_lg(image_path, meta, coarse, cam, min(fb, self.total_budget_s - t_coarse))
             diag.update(kit=b.get("kit", {}), t_fine=b.get("t"), t_total=time.perf_counter() - t0,
                         features=b.get("feats", {}))
             if not b.get("ok"):
@@ -347,14 +355,15 @@ class LGLocalizer:
                     branches[name] = dict(ok=False, accept=False, reason="no_time", t=0.0)
                     continue
             if name == "lg":
-                budget = KIT_A["fine_budget_s"] if record else min(KIT_A["fine_budget_s"], deadline - now)
+                fb = KIT_A["fine_budget_s"] if self.time_limit else UNLIMITED_S
+                budget = KIT_A["fine_budget_s"] if record else min(fb, deadline - now)
                 b = self._branch_lg(image_path, meta, coarse, cam, budget) if coarse["tiles"] else \
                     dict(ok=False, accept=False, reason="no_tiles", t=0.0)
             elif name in ("satwarp", "satwarp_alt"):
                 sw = self.satwarp if name == "satwarp" else self.satwarp_alt
                 # optional per-branch cap (satwarp.max_time_s) so the later branches keep their minimum time
                 sw_dl = deadline
-                if not record and hy["satwarp"].get("max_time_s"):
+                if not record and self.time_limit and hy["satwarp"].get("max_time_s"):
                     sw_dl = min(deadline, (t_sw_anchor or now) + float(hy["satwarp"]["max_time_s"]))
                 b = self._branch_sw(raw, img, cam, gamma, x0, y0, coarse,
                                     (now + 30.0) if record else sw_dl, sw,
@@ -616,6 +625,8 @@ class LGLocalizer:
         t = time.perf_counter()
         rdl = min(deadline, t + float(rs.get("max_time_s", 2.5)))
         vdl = min(deadline, t + float(rs.get("max_time_s", 2.5)) + float(rs.get("variant_max_time_s", 0.0)))
+        if not self.time_limit:          # no time limit: the rescue and its variant pass run to the end
+            rdl = vdl = deadline
         # v6c: rescue.variant_max_alt_m limits the variant pass to low altitude (missing = every altitude, as v6b)
         vmax = rs.get("variant_max_alt_m")
         variants = rs.get("variants") if vmax is None or cam is None or cam.alt < float(vmax) else None

@@ -88,7 +88,7 @@ class _LGOnline:
         loc_cfg, cal, _ = _split_localizer_cfg(cfg)
         loc_cfg.pop("min_confidence", None)
         lg = dict(cfg.get("lg", {}))
-        lg.update(coarse=coarse, reference_map=cfg["reference_map"])
+        lg.update(coarse=coarse, reference_map=cfg["reference_map"], time_limit=bool(cfg.get("time_limit", False)))
         if hybrid is not None:
             lg["hybrid"] = dict(hybrid, _enabled=True)
         model = lg.pop("confidence_model", None)
@@ -113,6 +113,8 @@ class _DenseOnline:
 
         loc_cfg, cal, model_path = _split_localizer_cfg(cfg)
         loc_cfg.update(cal)
+        if not cfg.get("time_limit", False):     # online.time_limit false / missing: no time limit
+            loc_cfg["time_budget_s"] = 1e9
         if model_path and Path(model_path).exists():
             th = json.loads(Path(model_path).read_text()).get("threshold")
             if th is not None and loc_cfg.get("min_confidence") is None:

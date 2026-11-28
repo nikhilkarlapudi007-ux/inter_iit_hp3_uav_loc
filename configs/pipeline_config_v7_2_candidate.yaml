@@ -37,6 +37,7 @@
 # v4 stays reproducible with configs/pipeline_config_v4.yaml (all v5 keys default to v4 behaviour).
 # =============================================================================
 online:
+  time_limit: false     # 29 Nov: false = no time limit (every stage runs to the end); true = the 30 s plan. Flag: --time-limit
   mode: "hybrid"
   reference_map: "dataset/reference/mosaic_1m.tif"
 
