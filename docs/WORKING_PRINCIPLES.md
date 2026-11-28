@@ -66,7 +66,10 @@ weaker there has failed.
 - **Results on Pokhran** (500 frames): v6b 65.9 % -> v7 75.6 % -> **v7.1 76.3 %**, 0 wrong.
   Wins: camera-pose fit from the matches (tilt readings off ~1 deg/frame), 1 px render blur, high-altitude
   windows. Remaining loss: precision 639, matcher failures on soft high-altitude frames 420.
-- **Round 5** (submitted 28 Nov): Dahisar + Airbus 6-band (unseen region / camera / satellite type, three
-  band choices) and a night proxy (inverted thermal).
-- **Next**: dense matcher (RoMa / MINIMA-RoMa) probe on the 42 hard frames; precision round (wider matches,
-  pooled fits, dense refinement); Jetson timing (Orin Nano, team) and the official harness; package v7.1.
+- **Round 5** (running 28 Nov): Dahisar + Airbus 6-band (unseen region / camera / satellite type, three
+  band choices) and a night proxy (inverted thermal; Set A 71.4 % vs 75.5 % normal).
+- **Round 6** (submitted 28 Nov): MINIMA-RoMa dense matcher probe on the 367 Pokhran frames >= 600 m
+  (local test: more matches at the truth than SuperPoint, but ~30 at wrong places: needs a strict rule).
+- **Next**: read rounds 5-6; RoMa as second look if it separates truth from decoys; night / bands decisions;
+  precision round; Jetson timing (Orin Nano, team) and the official harness; package the final model into the
+  container (`deploy/` still holds the midterm pipeline). New chat: start from `docs/HANDOFF_MASTER_PROMPT.md`.
