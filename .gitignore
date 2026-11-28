@@ -21,3 +21,5 @@ weights/swin_tiny_patch4_window7_224.safetensors
 # HPC run outputs and local copies (see docs/HPC_RUNBOOK.md)
 hpc_results/
 COMMIT
+# dense-matcher experiment weights (downloaded manually, see docs/CHANGES_AND_RESULTS.md section 6)
+weights/dense/
