@@ -8,11 +8,14 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 | Date | Finding / update |
 |---|---|
+| 29 Nov | **v7.3 adopted** (`configs/pipeline_config_v7_3.yaml`) = v7.2 + v2 alone only below 200 m (`v2_alone_max_alt_m` 370 -> 200, = `alt_split_m`). Scored offline on round 8 (the cap only changes the final decision): RGB+NIR 4730 / 1 wrong -> **4750 / 0**; RGB mean **4758 / 0** unchanged; Pokhran unchanged (v2 never answers alone there). Over every run so far it removes 2 wrong and 0 right answers. |
+| 29 Nov | **Round 8, v7.2 on the real Airbus band maps** (Dahisar, Set A + B, 30 s plan): RGB mean v7.1 4686 / 2 wrong -> **v7.2 4758 / 0 wrong** (+72); RGB + NIR 4744 / 1 -> 4730 / 1 (-14; the wrong one is v2 alone at 350 m). With v7.3, RGB mean (4758) and RGB + NIR (4750) are equal: **default for a multi-band raster stays the plain build (mean of bands 1-3)** - no band order to assume. One run was killed by the node and resumed. |
+| 29 Nov | **No-time-limit smoke test** (6 Pokhran frames, v7.2): limit on and off both run cleanly, same answers (52 / 60); every frame was accepted early, so the limit never mattered there. |
 | 29 Nov | **Our HPC runs keep the 30 s plan**: `slurm/workers/bench_body.sh` passes `--time-limit` unless the job has `TIME_LIMIT=0`, so every benchmark stays comparable with the earlier rounds while the branch default (for teammates) is "no time limit". |
 | 29 Nov | **Wrong answers, all runs** (8981 answers in every Pokhran and Dahisar bench run so far): **6 wrong, all on Dahisar + Airbus, none on Pokhran**. By path: tile LightGlue alone 2 (both on the NIR-only map, 104-110 m); v2 alone 2 (both at 350 m, the edge of `v2_alone_max_alt_m: 370`); satwarp 1 (25 inliers vs 14 rival, RGB mean); satwarp + v2 agreement 1 (13 inliers, RGB mean). Cost of a fix in right answers (same data): v2 alone only below 200 m (= `alt_split_m`) catches both v2 cases and **costs 0** (all 13 right v2-alone answers are at 109-150 m); every rule against the other three costs 31-206 right answers for 1-2 wrong. -> keep the rest, consider the v2 cap (scored offline on round 8). |
 | 29 Nov | **v7.2 adopted** (`configs/pipeline_config_v7_2.yaml`). Round 7, Set A + B, 0 wrong: Dahisar 4492 -> **4602** (+110; every map half +46 to +64); Pokhran 3813 -> **3804** (-9: 4 frames below 175 m, all still answered, error moving ~1 m across the 1-sigma line; halves -8 / -1 / -9 / 0). No blur at all: Dahisar 4642 but Pokhran **3636 (-177)**: rejected. |
 | 28 Nov | **Round 6, MINIMA-RoMa: does not separate the truth from wrong places** (367 Pokhran frames >= 600 m + 111 lower; truth, near-truth and 3 decoys each; accept = >= 25 inliers and >= 1.5x the best decoy). Fooled by a decoy: RoMa **124**, SuperPoint + 1 px blur **9**; median inliers at the best decoy 57 vs 6. On the hard frames (thermal range > 1100, >= 700 m) it recovers 6-8 frames, but is fooled on 71 of 108. 1-sigma precision 53 % vs 62 %. ~17 s per pair on CPU. Verdict: not as a second look. |
-| 28 Nov | **Round 5b, bands** (v7.1, Dahisar, Set A + B; band passing fixed): red only 4492 / 0 wrong, NIR only 4358 / 3, **RGB mean 4686 / 2**, **RGB + NIR 4744 / 1**. More bands averaged = more points. Default for a 6-band Airbus raster: `--bands 1,2,3,4`. (The final map is more likely Cartosat PAN, one band.) |
+| 28 Nov | **Round 5b, bands** (v7.1, Dahisar, Set A + B; band passing fixed): red only 4492 / 0 wrong, NIR only 4358 / 3, **RGB mean 4686 / 2**, **RGB + NIR 4744 / 1**. More bands averaged = more points. (Superseded by round 8: with v7.2 / v7.3 RGB mean = RGB + NIR, so the plain build stays the default.) (The final map is more likely Cartosat PAN, one band.) |
 | 29 Nov | **Time limit removed by default** (Nikhil's request): `online.time_limit` (config) / `--time-limit` (`scripts/geolocate.py run`, `scripts/dev_benchmark.py`). Off (default, also when the key is missing) = no deadline anywhere: total budget, satwarp `max_time_s`, rescue and variant caps, v2 loop, LightGlue fine budget, and no per-frame kill in `geolocate.py`. On = the 30 s plan exactly as before. **Results with the limit off are not comparable with earlier runs** (more candidates verified, later branches never skipped). The final submission must run with `--time-limit` (PS: 30 s per frame on the Jetson). |
 | 28 Nov | **Local blur probe** (laptop CPU, Airbus RGB map, 43 Dahisar frames: the 27 where v6b and v7.1 disagree + 16 others, inliers at the truth and at decoys): at shrink 1.2-1.7 (120-150 m) median inliers at the truth: no blur 22, 1 px blur **10**, ramp **26**; above 2x (270-300 m) ramp = blur. Accept rule (>= 25 and >= 1.5x best decoy) passes: disagreeing frames 6 / 6 / **8**, others 16 / 14 / 15. Per frame the effect is noisy (blur helps some low frames, hurts others), so the HPC run decides. |
 | 28 Nov | **Round 7 prepared** (`slurm/submit_round7.sh`): v7.1 without blur, and the v7.2 candidate (`configs/pipeline_config_v7_2_candidate.yaml`, `render_blur_ramp: [1, 2]`: the 1 px blur scaled by how much the satellite is shrunk into the render, r = frame GSD / map level res; 0 for an enlarged render, full from 2x). Per image and follows the map resolution, no dataset constant. Dahisar (red-band map) + Pokhran, Set A + B. |
@@ -39,7 +42,8 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 | v7p (pose fit) | 3638 | 72.8 % | 43.7 | 83.2 | 82.0 | 63.1 | 27.5 | 432 | 0 | 3.6 |
 | v7 (+ blur 1 px) | 3781 | 75.6 % | 45.4 | 85.9 | 83.5 | 68.9 | 24.7 | 442 | 0 | 3.1 |
 | v7.1 (+ windows) | 3813 | 76.3 % | 45.8 | 85.9 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.2 |
-| **v7.2 (+ blur by shrink factor)** | **3804** | **76.1 %** | **45.6** | 85.1 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.0 |
+| v7.2 (+ blur by shrink factor) | 3804 | 76.1 % | 45.6 | 85.1 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.0 |
+| **v7.3 (+ v2 alone < 200 m)** | **3804** | **76.1 %** | **45.6** | 85.1 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.0 |
 
 **Dahisar + Airbus Pleiades Neo** (500 frames, 100-351 m, Set A + B; the 6.6 x 4.1 km image leaves most of the 5 km
 search disc off the map, so compare versions with each other, not with Pokhran):
@@ -53,7 +57,10 @@ search disc off the map, so compare versions with each other, not with Pokhran):
 | v7.1 | NIR | 4358 | 3 |
 | v7.1 | RGB mean | 4686 | 2 |
 | v7.1 | RGB + NIR | 4744 | 1 |
-| v7.2 | RGB mean / RGB + NIR | round 8 | |
+| v7.2 | RGB mean | 4758 | 0 |
+| v7.2 | RGB + NIR | 4730 | 1 |
+| **v7.3** | **RGB mean** | **4758** | **0** |
+| v7.3 | RGB + NIR | 4750 | 0 |
 
 ## 3. Every change, why, and its result
 
@@ -99,7 +106,7 @@ Verdicts from the data, and what we would change, from biggest expected gain to 
 |---|---|---|---|
 | **Matcher on hard frames** (no answer, 420 pts) | **wrong tool for these frames**: keypoints need corners; soft, low-detail thermal frames above 1000 m have few. Settings are exhausted (rounds 2-4 move 3-8 of 42 frames). | 42 frames have < 15 inliers *at the true place*; the coarse search found them | ~~Dense matcher (MINIMA-RoMa)~~: measured in round 6, fooled by decoys 124 times vs 9 (dense matches everywhere). Remaining options: fine-tune SuperPoint / LightGlue on thermal-render pairs from Dahisar + Pokhran (validated on held-out map blocks), or accept these frames as the floor. |
 | **Position** (precision, 639 pts) | improved (v7), not finished | 67 % within 1 sigma; constant along / cross-track offset ~ +5 / -7 m remains | record-only: pose fit on the wider match set (`p05_w` was best on Set B), pooled matches of all agreeing fits, and a dense sub-pixel alignment of render vs thermal at the final pose |
-| **Decision rules** | right on Pokhran, **weak spots on a new map** | 0 wrong in 5257 Pokhran answers; 6 wrong in 3724 Dahisar + Airbus answers, all weak evidence (29 Nov entry) | v2 alone only below 200 m (costs 0 right in our data); keep the others (fixes cost 31-206 right answers each) |
+| **Decision rules** | right on Pokhran, **weak spots on a new map** | 0 wrong in 5257 Pokhran answers; 6 wrong in 3724 Dahisar + Airbus answers, all weak evidence (29 Nov entry) | **done (v7.3)**: v2 alone only below 200 m; keep the others (fixes cost 31-206 right answers each; 2 of the remaining 4 were on the rejected NIR map) |
 | **Coarse search** (CFOG + FFT) | right as is | truth is a candidate in 495 / 500 | keep; for hilly final terrain, use altitude above ground (public DEM, declared) instead of above take-off |
 | **Candidate re-ranking** | fine | v7.1 windows | keep |
 | **LightGlue tile branch** | dead weight on Pokhran | 0 answers; guard trips above ~700 m | check its value on Dahisar (round 5); drop if it never pays (saves Jetson time) |
@@ -132,10 +139,10 @@ Pokhran; Dahisar calibration constants on Pokhran; MINIMA-RoMa with our accept r
 
 | Item | Status |
 |---|---|
-| Round 8: v7.2 on the RGB-mean and RGB + NIR maps; v2-alone cap scored offline | prepared (`slurm/submit_round8.sh`) |
 | Pose on wider matches / pooled fits / dense refinement | record-only round, to build |
 | Jetson timing (Orin Nano), official harness on the x86 twin | team |
-| Package v7.2 into the container (with `--time-limit`) | open |
+| Jetson timing of v7.3 (Orin Nano, **no time limit**, to see the real time per frame) | team (Yasir) |
+| Package v7.3 into the container (with `--time-limit`) | open |
 
 ## 7. Plan for the final week (28 Nov - ~5 Dec; updated 29 Nov)
 
