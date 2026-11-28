@@ -1,11 +1,11 @@
-# The current pipeline (v6b), explained from scratch
+# The current pipeline (v8), explained from scratch
 
-Team brief, last updated 24 Nov 2026.
+Team brief, last updated 28 Nov 2026. v8 = v6b plus the MIND pass (section 4.7).
 
 **Who this is for:** teammates who know the problem statement but have not followed the pipeline work. You need no other document.
 
 **What it covers:**
-- what the current pipeline (**v6b**) does, step by step, and why each step exists;
+- what the current pipeline (**v8**) does, step by step, and why each step exists;
 - how well it works and where it still loses points;
 - how we got here, and what is still open.
 
@@ -20,24 +20,28 @@ Team brief, last updated 24 Nov 2026.
 **What it does.**
 1. It turns each thermal frame into a north-up "mini map", using the altitude and attitude in the metadata.
 2. It searches that map against the whole 5 km disc around the prior, which gives a list of candidate positions.
-3. Up to four independent checks then try to confirm one candidate. We answer only when a check is confident; otherwise we return `no_match`.
+3. Up to five independent checks then try to confirm one candidate. We answer only when a check is confident; otherwise we return `no_match`.
 
 **How well it works.** The dev set is 500 frames at 100–351 m, all daytime; times are on a laptop RTX 3050.
 
 | | Points | % of 5000 | Wrong answers (−20) | Mean time per frame |
 |---|---|---|---|---|
 | Midterm submission (10 Nov) | 2990 | 59.8 % | 5 | 9.7 s |
-| **v6b (current): tuning sets A + B** | **4150** | **83.0 %** | **0** | **11.1 s** |
-| **v6b (current): held-out run (the number to quote)** | **4024** | **80.5 %** | 2 | 11.1 s |
+| v6b: tuning sets A + B | 4150 | 83.0 % | 0 | 11.1 s |
+| v6b: held-out run | 4024 | 80.5 % | 2 | 11.1 s |
+| **v8 (current): tuning sets A + B** | **4214** | **84.3 %** | **0** | **11.0 s** |
+| v8: held-out run | not run (user's decision, 28 Nov) | | | |
+
+The last held-out figure is v6b's 4024 (80.5 %). Further testing moves to a larger dataset on the HPC.
 
 **Where it lives.**
-- config: `configs/pipeline_config_v6b.yaml`;
+- config: `configs/pipeline_config_v8.yaml`;
 - branch: `pipeline-v3`;
-- the pipeline code was adopted in commit `f4ede60`; later commits only add switches that are off by default, plus docs.
+- v8 differs from v6b (commit `f4ede60`) by one config block, `hybrid.mind_pass`. Without it the code behaves exactly as v6b.
 
-**Status (24 Nov).** The last round of no-training experiments (v7) found nothing worth adding, so v6b is the current pipeline. The next phase is fine-tuning (section 9).
+**Status (28 Nov).** v8 adopted. The v7 round of no-training experiments found nothing; v8's MIND pass (section 4.7) gained +30 / +34 points on Set A / B. The next phase is fine-tuning (section 9).
 
-**Not packaged yet.** The competition container in `deploy/` still runs the **midterm** pipeline. Packaging v6b is a separate task before the final.
+**Not packaged yet.** The competition container in `deploy/` still runs the **midterm** pipeline. Packaging v8 is a separate task before the final.
 
 ---
 
@@ -100,6 +104,7 @@ The organisers release the satellite map 24–48 h before the final. One command
 | 1 m mosaic: all satellite rasters merged into one UTM grid | the coarse search and the LightGlue tiles read it |
 | 0.5 m mosaic | satwarp renders it into the camera view (section 4.4) |
 | CFOG descriptor cache at 2 m (plus 4, 8 and 16 m for high altitude) | lets the coarse search correlate the whole disc in about 2–4 s |
+| MIND descriptor cache at 2 m (6 channels) | the MIND pass searches the whole disc with it (section 4.7) |
 | Swin-Tiny and DINOv2 "window" descriptors (squares of 150–590 m) | neural similarity used to re-order candidates |
 | 800 m tile grid | the LightGlue tile branch |
 
@@ -117,11 +122,12 @@ frame + metadata
   ├─ 4.3 Candidate list   re-order the peaks with Swin + DINOv2 similarity → up to 100 candidates
   │
   ├─ 4.4 satwarp          render the satellite at each candidate, match keypoints  (≤ 12 s)   ─┐
-  ├─ 4.5 LightGlue tiles  second matcher on 10 map tiles                           (needs 8 s) │ stop at the
-  ├─ 4.6 satwarp rescue   re-check near-misses with small shifts and other inputs  (≤ 4.5 s)   │ first branch
-  ├─ 4.7 v2               fine CFOG correlation, the last fallback                 (≥ 2.5 s)  ─┘ that accepts
+  ├─ 4.5 LightGlue tiles  second matcher on 10 map tiles                           (needs 8 s) │
+  ├─ 4.6 satwarp rescue   re-check near-misses with small shifts and other inputs  (≤ 4.5 s)   │ stop at the
+  ├─ 4.7 MIND pass        below 200 m: MIND search + satwarp at its top peak       (≈ 3 s)     │ first branch
+  ├─ 4.8 v2               fine CFOG correlation, the last fallback                 (≥ 2.5 s)  ─┘ that accepts
   │
-  └─ 4.8 Decide           an answer from the first confident branch, or two branches agreeing, else no_match
+  └─ 4.9 Decide           an answer from the first confident branch, or two branches agreeing, else no_match
 ```
 
 All of it runs inside one 25 s clock. A branch is skipped when too little time is left for it.
@@ -205,15 +211,49 @@ It runs only if nothing has been accepted yet, after LightGlue. It has two parts
 
 All new fits are added to the pool, and the accept rule from 4.4 is applied again.
 
-### 4.7 v2: the last fallback
+### 4.7 MIND pass (new in v8, below 200 m only)
+
+**Why it exists.** MIND is a self-similarity descriptor: each pixel describes how its neighbourhood resembles nearby
+patches, rather than raw edges. For thermal against satellite below 200 m, it puts the true place first far more
+often than CFOG: rank-1 recall is 45–50 % for MIND against 9–13 % for CFOG. But mixing MIND's peaks into satwarp's list
+(tried in v5) lost points: it took satwarp's time and pushed out deep CFOG candidates. So v8 keeps MIND **separate** and
+uses it only as a last chance.
+
+**When it runs:** below 200 m, only if nothing has been accepted after satwarp, LightGlue and the rescue. It takes v2's
+place there, because v2 had answered none of those frames.
+
+**What it does:**
+1. **Search:** one MIND FFT search over the whole 5 km disc (2 m cache, about 2 s). A background thread pre-loads
+   the cache from disk at the start of the frame, so the search does not wait for a cold read.
+2. **Check:** satwarp at MIND's **top peak**, with 7 checks in this order:
+   - the normal input;
+   - upscale 1.5;
+   - the inverted input;
+   - the normal input shifted by ±4 m on the four diagonals.
+
+   The checks stop 0.3 s before the deadline.
+3. **Accept:** only with **≥ 30 inliers and ≥ 2× the best fit anywhere else**, counting every satwarp and rescue fit
+   of the frame. This is stricter than satwarp's 25 / 1.5×, because MIND's top peak is sometimes a convincing
+   look-alike: one wrong answer at 28 inliers in testing.
+   - The MIND pass never answers through the agreement rule.
+
+**Cost:** about 3 s on the frames where it runs (the hard ones). Because of it, the rescue stops 3.5 s before the
+deadline instead of 2.5 s. Mean time is unchanged.
+
+**Effect on Set A / B:**
+- 5 new correct answers (+50 points), 0 wrong;
+- 1 frame lost an answer that v6b got from satwarp agreeing with v2 (−6).
+
+### 4.8 v2: the last fallback
 
 - **What it does:** a finer CFOG correlation around the best peaks. It tries small yaw and scale changes and has its own logistic gate.
 - **Why it is restricted:** it is the branch most fooled by repetitive terrain. 4 of the 5 midterm wrong answers came from v2 alone. It may therefore answer alone only:
   - within the altitude range its gate was fitted on (≤ 370 m after calibration);
   - and only if satwarp has no strong fit (≥ 15 inliers) somewhere else.
-- **Time:** it keeps at least 2.5 s and its search loop ends 1.5 s before the deadline.
+- **Time:** it keeps at least 2.5 s and its search loop ends 1.5 s before the deadline. Below 200 m (v8) it runs
+  only if time is left after the MIND pass, which is rare.
 
-### 4.8 Decide
+### 4.9 Decide
 
 - **First confident branch wins**, and later branches are not run.
 - **Agreement rule:** if no branch is confident, but two branches put the drone within max(3σ, 25 m) of each other, we answer. Two independent methods agreeing is strong evidence.
@@ -223,10 +263,13 @@ All new fits are added to the pool, and the accept rule from 4.4 is applied agai
 **A hard frame below 200 m** (one where nothing is accepted early) uses the 25 s like this:
 
 ```
-0 s     4 s                         16 s          ~20 s        ~22.5 s     25 s
-|coarse | satwarp (up to 12 s cap)   | LightGlue   | rescue +    | v2         |
-        |                            | (needs 8 s) | variants    | (≥ 2.5 s)  |
+0 s     4 s                         16 s          ~19 s     21.5 s          25 s
+|coarse | satwarp (up to 12 s cap)   | LightGlue   | rescue + | MIND pass     |
+        |                            | (needs 8 s) | variants | (search + 7   |
+        |                            |             |          |  checks ≈ 3 s)|
 ```
+
+Above 200 m the MIND pass does not run, and v2 keeps its 2.5 s at the end as in v6b.
 
 Easy frames stop after satwarp: the median time is about 6 s.
 
@@ -249,12 +292,14 @@ Easy frames stop after satwarp: the median time is about 6 s.
 | v3 | deeper candidate list (300 peaks, up to 100 checked); satwarp at every altitude; v2 restricted | 3502 (70.0 %) | 3 |
 | v4 | yaw templates (−4°, 0°, +4°) in the coarse search; Swin + DINOv2 re-ranker | 3592 (71.8 %) | 2 |
 | v5b | matcher always runs all layers (more stable fits); LightGlue looks at satwarp's best tiles; rescue (shift pass) | 3984 (79.7 %) | 2 |
-| **v6b** | rescue variant pass (inverted / 1.5× upscale); dominant-fit rule; v2 timing reserve | **4024 (80.5 %)** | 2 |
+| v6b | rescue variant pass (inverted / 1.5× upscale); dominant-fit rule; v2 timing reserve | 4024 (80.5 %) | 2 |
 | v7 (no change adopted) | timing fixes (score-neutral); repeatability check; three ideas sized and dropped | — | — |
+| **v8** | separate MIND pass below 200 m (section 4.7) | not run; Set A + B 4214 vs 4150 | 0 on A + B |
 
 Ideas that were tested and **rejected** are kept on record so they are not retried blindly. Examples:
-- other cross-modal matchers (LoFTR / XoFTR variants) found almost no matches on our data;
-- the MIND descriptor improves the search, but does not turn into more points yet;
+- other cross-modal matchers (LoFTR / XoFTR variants, and the RoMa matchers from a teammate's benchmark) found too few
+  correct matches on our data;
+- MIND peaks mixed into satwarp's candidate list lost points (v5m); kept separate, as the v8 MIND pass, they gain;
 - 2048 keypoints gave the only wrong answer;
 - a wider yaw grid would add 1–2 frames at most, for 2 s more per frame.
 
@@ -264,18 +309,30 @@ A teammate's fine-tuned Swin retriever (`swin_retriever_infonce_update/`) is **p
 
 ---
 
-## 7. Results of v6b
+## 7. Results of v8 (and v6b)
 
 **Tuning sets** (Set A + Set B, 500 frames, prior offsets from seed 7):
 
 | | Set A | Set B | Total |
 |---|---|---|---|
 | v5b | 2042 / 2500 | 2038 / 2500 | 4080 / 5000 (81.6 %) |
-| **v6b** | **2102 / 2500** | **2048 / 2500** | **4150 / 5000 (83.0 %)**, 0 wrong |
+| v6b | 2102 / 2500 | 2048 / 2500 | 4150 / 5000 (83.0 %), 0 wrong |
+| **v8** | **2132 / 2500** | **2082 / 2500** | **4214 / 5000 (84.3 %)**, 0 wrong |
 
-**Time per frame:** mean 11.1 s, median 6.1 s, 90 % of frames within 24.2 s, max 25.6 s.
+**v8 against v6b, frame by frame:**
+- 5 new correct answers from the MIND pass (+50);
+- 1 frame lost a v2 agreement answer (−6);
+- 2 frames gained from ordinary run-to-run timing noise (+20).
+- Details are in [V8_EXPERIMENTS.md](V8_EXPERIMENTS.md).
 
-**Held-out 500** (the same frames with new prior offsets, seeds 23–26; never used to choose anything): **4024 / 5000 (80.5 %)**, against 3984 for v5b.
+**v8 time per frame:** mean 10.6 / 11.4 s (A / B), the same as v6b; max 25.4 s (a 350 m frame where v2's post-processing overruns; the MIND pass does not run there; SUGGESTIONS 1.8).
+
+**The held-out 500 was not run for v8** (user's decision, 28 Nov); testing continues on a larger dataset on the HPC.
+The figures below are v6b's.
+
+**v6b time per frame:** mean 11.1 s, median 6.1 s, 90 % of frames within 24.2 s, max 25.6 s.
+
+**v6b held-out 500** (the same frames with new prior offsets, seeds 23–26; never used to choose anything): **4024 / 5000 (80.5 %)**, against 3984 for v5b.
 - Frame by frame: 8 better (all new satwarp answers), 4 worse.
 - The 2 wrong answers are the same frames and answers as in v5b; v6 added none.
 - Mean 11.1 s, median 6.1 s, max 24.8 s; no frame over 25 s.
@@ -321,7 +378,7 @@ The code already scales to high altitude:
 - map pyramids and CFOG caches at 4, 8 and 16 m;
 - the gates' inputs are clamped so they never extrapolate.
 
-But none of this is **measured** above 351 m, at night, or on the Jetson. These are the open coverage items in [SUGGESTIONS.md](SUGGESTIONS.md), section 3. Packaging v6b into the container (`deploy/`) is also still to do.
+But none of this is **measured** above 351 m, at night, or on the Jetson. These are the open coverage items in [SUGGESTIONS.md](SUGGESTIONS.md), section 3. Packaging v8 into the container (`deploy/`) is also still to do.
 
 ---
 
@@ -356,6 +413,7 @@ The plan is to fine-tune the matcher (SuperPoint + MINIMA-LightGlue) on thermal 
 | footprint | The ground area the frame covers (about 1.6 × altitude in width). |
 | orthorectify / project | Warp the frame onto a flat north-up ground grid, using the altitude and attitude. |
 | CFOG | Edge-direction descriptor that ignores whether an edge is bright or dark. Used for the coarse search and v2. |
+| MIND | Self-similarity descriptor: how each pixel's neighbourhood resembles nearby patches. Finds the true place first more often than CFOG below 200 m; used by the v8 MIND pass. |
 | FFT correlation | A fast way to score a template at every position of a large map at once. |
 | peak / candidate | A possible drone position from the coarse search. |
 | re-ranker | The small logistic model that orders candidates using CFOG, Swin and DINOv2 scores. |

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -334,6 +334,56 @@ class SatWarp:
                                 f["matches"]) for f in extra])
         if dec is not None:
             out.update(ok=True, **dec)
+        return out
+
+    def check_points(self, points: Sequence[Tuple[float, float]], deadline: float, step_m: float = 4.0,
+                     variants: Optional[Sequence[Dict[str, Any]]] = None, raw=None,
+                     cam: Optional[CameraFrame] = None, gamma_deg: float = 0.0) -> List[Dict[str, Any]]:
+        """v8 (hybrid.mind_pass): verify extra nadir positions that are *not* in the candidate list, without
+        touching the main run's state.  Most useful checks first, so a deadline cut drops the least useful:
+        (1) the base query at every point, (2) every variant input (rescue spec: invert / upscale / keypoints) at
+        every point, (3) the base query at the four +-step_m diagonal shifts of every point.  Stops at ``deadline``.
+        Uses the main run's base query when there is one.  Fits get rank = point index and source
+        mind / mind_<tag> / mind_jit."""
+        out: List[Dict[str, Any]] = []
+        q = (getattr(self, "_last", (None, [])) or (None, []))[0]
+        if q is None and raw is not None and cam is not None:
+            q = self.prepare_query(raw, cam, gamma_deg)
+        if q is None:
+            return out
+
+        def check(qq, x, y, src, k):
+            v = self.verify(qq, x, y)
+            v.update(rank=k, source=src)
+            out.append(v)
+
+        for k, (x, y) in enumerate(points):
+            if time.perf_counter() > deadline:
+                return out
+            check(q, x, y, "mind", k)
+        if variants and raw is not None and cam is not None:
+            up0, kp0 = self.up, self.max_kp
+            try:
+                for spec in variants:
+                    if time.perf_counter() > deadline:
+                        return out
+                    self.up = float(spec.get("upscale", up0))
+                    self.max_kp = int(spec["keypoints"]) if spec.get("keypoints") else kp0
+                    qv = self.prepare_query(raw, cam, gamma_deg, invert=bool(spec.get("invert", False)))
+                    if qv is None:
+                        continue
+                    for k, (x, y) in enumerate(points):
+                        if time.perf_counter() > deadline:
+                            return out
+                        check(qv, x, y, "mind_" + str(spec.get("tag", "var")), k)
+            finally:
+                self.up, self.max_kp = up0, kp0
+        if step_m > 0:
+            for k, (x, y) in enumerate(points):
+                for dx, dy in ((-step_m, -step_m), (-step_m, step_m), (step_m, -step_m), (step_m, step_m)):
+                    if time.perf_counter() > deadline:
+                        return out
+                    check(q, x + dx, y + dy, "mind_jit", k)
         return out
 
     @staticmethod
