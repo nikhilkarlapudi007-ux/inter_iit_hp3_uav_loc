@@ -1,6 +1,6 @@
 # Repo guide and AI-agent context (IIT_6621, ideaForge HP3)
 
-Last updated 24 Nov 2026, branch `pipeline-v3`, HEAD after commit `4ac7451`.
+Last updated 28 Nov 2026, branch `pipeline-v3` (v8 adopted).
 
 **What this file is.** A single, self-contained reference with three parts:
 
@@ -21,12 +21,12 @@ Last updated 24 Nov 2026, branch `pipeline-v3`, HEAD after commit `4ac7451`.
 | | |
 |---|---|
 | Task | Locate a UAV from one 320 × 256 16-bit thermal frame plus metadata (altitude, yaw / pitch / roll, intrinsics, distortion, a prior up to 5 km off), or answer `no_match`. Full explanation: [CURRENT_PIPELINE.md](CURRENT_PIPELINE.md) |
-| Current version | **v6b**, `configs/pipeline_config_v6b.yaml`, `online.mode: "hybrid"` |
-| Cascade | prepare → CFOG coarse search → re-ranked candidate list → satwarp (≤ 12 s) → LightGlue tiles (needs 8 s) → satwarp rescue (shift pass and variant pass) → v2 → agreement rule → answer / `no_match`; 25 s budget |
-| Score, held-out 500 (seeds 23–26) | **4024 / 5000 (80.5 %)**, 2 wrong, mean 11.1 s, max 24.8 s. That is **48.3 / 60** on the organisers' 60-point scale (midterm: 35.88) |
-| Score, Set A / Set B (seed 7) | 2102 / 2500 and 2048 / 2500, 0 wrong, mean 10.8 / 11.3 s |
+| Current version | **v8**, `configs/pipeline_config_v8.yaml`, `online.mode: "hybrid"`. v8 = v6b + `hybrid.mind_pass` (the separate MIND pass below 200 m) |
+| Cascade | prepare → CFOG coarse search → re-ranked candidate list → satwarp (≤ 12 s) → LightGlue tiles (needs 8 s) → satwarp rescue (shift pass and variant pass) → MIND pass (below 200 m, v8) → v2 → agreement rule → answer / `no_match`; 25 s budget |
+| Score, held-out 500 (seeds 23–26) | **not run for v8** (user's decision, 28 Nov). v6b: 4024 / 5000 (80.5 %), 2 wrong, mean 11.1 s, max 24.8 s, i.e. 48.3 / 60 on the organisers' scale (midterm: 35.88) |
+| Score, Set A / Set B (seed 7) | **v8: 2132 / 2500 and 2082 / 2500 (4214 / 5000, 84.3 %), 0 wrong, mean 10.6 / 11.4 s.** v6b: 2102 and 2048 |
 | Hardware used | Windows 11 laptop, RTX 3050 Laptop 4 GB, 7.3 GB RAM |
-| Container status | `deploy/` packages the **midterm** pipeline (`configs/pipeline_config.yaml`), not v6b |
+| Container status | `deploy/` packages the **midterm** pipeline (`configs/pipeline_config.yaml`), not v8 |
 
 ## 2. Setup
 
@@ -74,7 +74,7 @@ Get-CimInstance Win32_Process -Filter "name='python.exe'" | Select-Object Proces
 Check that every file named in the config exists:
 
 ```bash
-grep -oE '"(weights|dataset)/[^"]+"' configs/pipeline_config_v6b.yaml | tr -d '"' | sed 's/{coarse}/dense/' |
+grep -oE '"(weights|dataset)/[^"]+"' configs/pipeline_config_v8.yaml | tr -d '"' | sed 's/{coarse}/dense/' |
   while read f; do [ -e "$f" ] && echo "ok      $f" || echo "MISSING $f"; done
 ```
 
@@ -88,7 +88,7 @@ The only expected `MISSING` line is `weights/confidence_model_satwarp.json`. It 
 import pandas as pd
 from src.pipeline import OnlinePipeline
 
-pipe = OnlinePipeline("configs/pipeline_config_v6b.yaml")     # loads all models once (run from the repo root)
+pipe = OnlinePipeline("configs/pipeline_config_v8.yaml")     # loads all models once (run from the repo root)
 md = pd.read_csv("dataset/images/metadata.csv")
 row = md.iloc[0].to_dict()
 meta = {k: v for k, v in row.items() if "gtruth" not in k}    # never pass the ground truth
@@ -112,17 +112,20 @@ print(res)   # {'status': 'match', 'lat': ..., 'lon': ..., 'confidence': ...} or
 
 ```bash
 # smoke test, 5 images (about 2 min)
-$PY scripts/dev_benchmark.py --config configs/pipeline_config_v6b.yaml --limit 5 --seed 7 --out dump/smoke.csv
+$PY scripts/dev_benchmark.py --config configs/pipeline_config_v8.yaml --limit 5 --seed 7 --out dump/smoke.csv
 
 # Set A (fit set: even rows, seed 7), 250 images, about 45 min
-bash scripts/run_bench_resume.sh dump/v6/v6b_A.csv dump/v6/v6b_A.log \
-     --config configs/pipeline_config_v6b.yaml --start 0 --every 2 --seed 7
+bash scripts/run_bench_resume.sh dump/v8/v8_A.csv dump/v8/v8_A.log \
+     --config configs/pipeline_config_v8.yaml --start 0 --every 2 --seed 7
 # Set B (confirmation set: odd rows, seed 7), about 45 min
-bash scripts/run_bench_resume.sh dump/v6/v6b_B.csv dump/v6/v6b_B.log \
-     --config configs/pipeline_config_v6b.yaml --start 1 --every 2 --seed 7
+bash scripts/run_bench_resume.sh dump/v8/v8_B.csv dump/v8/v8_B.log \
+     --config configs/pipeline_config_v8.yaml --start 1 --every 2 --seed 7
+
+# the same two sets as a detached queue that can be paused and resumed (v8): start | pause | resume | status
+bash scripts/v8_ctl.sh start
 
 # held-out 500 (4 x 125, seeds 23-26), about 1 h 35 min. Final figure only, never for choosing
-CFG=configs/pipeline_config_v6b.yaml OUT=v6b_final bash scripts/run_v3_final.sh   # -> dump/v6b_final_c{0..3}.csv
+CFG=configs/pipeline_config_v8.yaml OUT=v8_final bash scripts/run_v3_final.sh   # -> dump/v8_final_c{0..3}.csv (not run for v8)
 ```
 
 **Useful options:**
@@ -130,10 +133,13 @@ CFG=configs/pipeline_config_v6b.yaml OUT=v6b_final bash scripts/run_v3_final.sh 
 - `--max-alt A` (the limit counts rows *before* this filter);
 - `--set key=value`. A key with a `hybrid.` or `lg.` prefix overrides that section; any other key goes under `online.localizer`.
 
+**Pausing and resuming.** `run_bench_resume.sh` restarts after a crash, but its first attempt runs without `--resume`, which deletes a paused run's checkpoint. For runs that may be paused, use the v8 queue (`scripts/run_v8_queue.sh` via `scripts/v8_ctl.sh`): it always passes `--resume` and is launched detached, so it survives the session.
+
 **Record mode** (`--set hybrid.record_all=true`):
 - every branch runs on every frame with its own fixed budget (satwarp uncapped, LightGlue 20 s);
 - it is **fully deterministic**. Use it to compare matcher or model versions and to fit gates;
-- it takes about 22 s per frame.
+- it takes about 22 s per frame;
+- the v8 MIND pass does not run in record mode.
 
 Normal runs are *not* repeatable to the frame: they vary by ±10–20 points per 250 frames from timing.
 
@@ -144,7 +150,7 @@ Normal runs are *not* repeatable to the frame: they vary by ±10–20 points per
 $PY scripts/compare_runs.py --old dump/v5/v5b_B.csv --new dump/v6/v6b_B.csv --labels v5b v6b
 # points lost to retrieval (truth never verified) vs pinpointing (truth verified, < 10 points)
 $PY scripts/stage_report.py --runs v5b=dump/v5/v5b_B.csv v6b=dump/v6/v6b_B.csv --max-alt 200
-# unit tests (CPU), 27 pass
+# unit tests (CPU), 34 pass
 CUDA_VISIBLE_DEVICES="" $PY -m pytest -q tests
 ```
 
@@ -157,7 +163,7 @@ Scoring inline (the PS rule): `src/scoring.py` (`points_for`).
   - `run --reference-dir … --input-dir <images + metadata.csv> --output predictions.csv --work-dir …` writes `filename, status, latitude, longitude, confidence`. It uses a worker process with a 29 s hard limit.
   - **Caveat:** the worker forces the satwarp mosaic to `<work-dir>/mosaic_0.5m.tif`, but `dataset/reference/` has `mosaic_0p5m.tif`. Use a work dir built by `prepare`, or the benchmark.
 - **`deploy/`** holds the frozen midterm container entry points: `run` (serve protocol, 25 s budget, 28.5 s hard guard), `preprocess`, `runtime_config.py`, the Dockerfile for the Jetson arm64 base image. **Do not edit.**
-  - To ship v6b, a copy of `runtime_config.py` must point to:
+  - To ship v8, a copy of `runtime_config.py` must point to:
     - the v3 v2 gate;
     - the v5 LightGlue gate;
     - the re-ranker;
@@ -186,7 +192,7 @@ Useful CSV columns:
 | `gt_swcand_rank` | rank of the truth (within 30 m) in satwarp's list. NaN means not in the list (a retrieval loss) |
 | `sw_cands`, `sw_fits` | JSON: the candidate list and every satwarp fit (rank, inliers, geometry OK, x, y, …) |
 
-## 5. Settings that matter (`online.hybrid` in the v6b config)
+## 5. Settings that matter (`online.hybrid` in the v8 config)
 
 | Key | Value | What it does |
 |---|---|---|
@@ -204,6 +210,7 @@ Useful CSV columns:
 | `v2_alone_max_alt_m`, `contradiction_min_inliers` | 370, 15 | limits on v2 answering alone |
 | `agree` | true | agreement rule: two branches within max(3σ, 25 m) |
 | `v2_skip_time_s`, `rescue.variant_max_alt_m` | absent | v7 keys, **not adopted**; absent means v6b behaviour |
+| `mind_pass` | cache `dataset/reference_v3/mosaic_1m_mind_2m_6.json`; `max_alt_m` 200, `top_k` 1, `min_inliers` 30, `min_ratio` 2.0, `reserve_s` 3.5, `end_margin_s` 0.3, `prefetch` true, variants up15 then inv | **v8.** Below 200 m, after the rescue, on frames still declined: one MIND search, then 7 satwarp checks at the top peak. The rescue stops 3.5 s before the deadline. Absent = v6b |
 
 Every key added since v3 defaults to the previous version when it is missing, so older configs still reproduce older versions.
 
@@ -222,7 +229,7 @@ Every key added since v3 defaults to the previous version when it is missing, so
 | `configs/` | pipeline configs, one per version (6.4) |
 | `weights/` | model weights and fitted JSON models (6.5) |
 | `docs/` | all documentation (6.6) |
-| `tests/` | unit tests (`test_geoloc.py`, `test_lg_integration.py`, `test_v3.py`); 27 pass on the CPU |
+| `tests/` | unit tests (`test_geoloc.py`, `test_lg_integration.py`, `test_v3.py`, `test_v8_mind_pass.py`); 34 pass on the CPU |
 | `dataset/` | images, metadata, reference artefacts (gitignored) |
 | `dump/` | outputs of every run (gitignored). `dump/v5/`, `dump/v6/` and `dump/v7/` hold the v5–v7 runs. Held-out runs are `dump/<name>_final_c{0..3}.csv` |
 | `deploy/` | frozen **midterm** container entry points (do not edit) |
@@ -243,8 +250,8 @@ Every key added since v3 defaults to the previous version when it is missing, so
 |---|---|
 | `src/pipeline.py` | `OnlinePipeline(config).run(image_path, meta)`: the entry used by every script. `online.mode` selects the localiser (`hybrid` = current) |
 | `src/scoring.py` | the PS scoring rule: `points_for(err / σ)`, `sigma_for(alt, fx)`, `geodesic_m` |
-| `src/geoloc/lg_localizer.py` | **the hybrid cascade**: branch order, 25 s budget, minimum times (LightGlue 8 s, satwarp 1.5 s, v2 1.5 s / `v2_min_time_s`), the deferred rescue, the agreement rule, the v2-alone limits, the gates, the candidate-list building (re-ranker, Swin / DINOv2 windows), and the diagnostics columns |
-| `src/geoloc/satwarp.py` | **satwarp**: render the 0.5 m mosaic into the camera at a candidate; SuperPoint + MINIMA-LightGlue; similarity RANSAC in ground metres; accept rule, early stop, dominant-fit rule; `rescue()` (shift pass + v6 variant pass); `prepare_query(…, invert=)` |
+| `src/geoloc/lg_localizer.py` | **the hybrid cascade** (v8: the MIND pass `_branch_mind`, its rule `mind_decide`, the cache prefetch `_mind_prefetch`): branch order, 25 s budget, minimum times (LightGlue 8 s, satwarp 1.5 s, v2 1.5 s / `v2_min_time_s`), the deferred rescue, the agreement rule, the v2-alone limits, the gates, the candidate-list building (re-ranker, Swin / DINOv2 windows), and the diagnostics columns |
+| `src/geoloc/satwarp.py` | **satwarp**: render the 0.5 m mosaic into the camera at a candidate; SuperPoint + MINIMA-LightGlue; similarity RANSAC in ground metres; accept rule, early stop, dominant-fit rule; `rescue()` (shift pass + v6 variant pass); `check_points()` (v8: the MIND pass's extra checks); `prepare_query(…, invert=)` |
 | `src/geoloc/localizer.py` | `DenseLocalizer`: CFOG coarse search (templates, yaw hypotheses, FFT search, NMS peaks, nominal list); **v2** fine refinement and its gate; `pick_cache_resolution` |
 | `src/geoloc/matcher.py` | masked FFT normalised cross-correlation (torch or scipy backend) |
 | `src/geoloc/features.py` | CFOG (and MIND) descriptors |
@@ -264,6 +271,8 @@ Every key added since v3 defaults to the previous version when it is missing, so
 | `build_reference.py` | mosaics from the raw rasters |
 | `build_desc_index.py` | DINOv2 or other window index |
 | `run_online.py`, `run_evaluation.py` | older single-image and batch entry points |
+| `run_v8_queue.sh`, `v8_ctl.sh` | v8: Set A then Set B as a detached queue that can be paused and resumed |
+| `v8_report.py`, `v8_smoke.py` | v8: compare against v6b frame by frame; run named frames with the benchmark's offsets |
 
 **Benchmark and evaluation:**
 
@@ -292,6 +301,7 @@ Every key added since v3 defaults to the previous version when it is missing, so
 - MIND: `mind_merge_study.py`, `v5b_followup_study.py`;
 - the LightGlue kit: `diag_lg_parity.py`;
 - the edge-case run: `robustness_check.py`;
+- MIND pass and DEM feasibility (v8): `mind_dem_probe.py`, `mind_pass_probe.py`;
 - the GPU job queues: `run_v4_measure.sh`, `run_v5_queue.sh`, `run_v5m_queue.sh`, `run_hybrid_final.sh`, `run_lg_eval_chain.sh`.
 
 **Midterm packaging:** `make_midterm_zip.py`, `native_harness.py`, `report_native_results.py`.
@@ -300,7 +310,8 @@ Every key added since v3 defaults to the previous version when it is missing, so
 
 | Config | Status |
 |---|---|
-| `pipeline_config_v6b.yaml` | **current** (adopted 23 Nov) |
+| `pipeline_config_v8.yaml` | **current** (adopted 28 Nov): v6b + `hybrid.mind_pass` |
+| `pipeline_config_v6b.yaml` | previous (adopted 23 Nov) |
 | `pipeline_config_v6a.yaml` | v6b + 2048 keypoints: rejected |
 | `pipeline_config_v6c.yaml` | v6b + v7 timing keys: not adopted |
 | `pipeline_config_v5.yaml` | v5b |
@@ -329,7 +340,7 @@ Every key added since v3 defaults to the previous version when it is missing, so
 | **[CURRENT_PIPELINE.md](CURRENT_PIPELINE.md)** | the current pipeline explained for teammates (start here) |
 | **[SUGGESTIONS.md](SUGGESTIONS.md)** | every open, adopted and rejected idea, with evidence |
 | [RUN_PIPELINE_V5.md](RUN_PIPELINE_V5.md) | detailed runbook (v5b / v6b) |
-| [V7_EXPERIMENTS.md](V7_EXPERIMENTS.md), [V6_EXPERIMENTS.md](V6_EXPERIMENTS.md), [V5_EXPERIMENTS.md](V5_EXPERIMENTS.md), [V5_RESULTS.md](V5_RESULTS.md), [V4_RESULTS.md](V4_RESULTS.md), [V4_STAGE_RESULTS.md](V4_STAGE_RESULTS.md), [V3_RESULTS.md](V3_RESULTS.md) | experiment logs and results per version |
+| [V8_EXPERIMENTS.md](V8_EXPERIMENTS.md), [V8_MIND_DEM_FEASIBILITY.md](V8_MIND_DEM_FEASIBILITY.md), [V7_EXPERIMENTS.md](V7_EXPERIMENTS.md), [V6_EXPERIMENTS.md](V6_EXPERIMENTS.md), [V5_EXPERIMENTS.md](V5_EXPERIMENTS.md), [V5_RESULTS.md](V5_RESULTS.md), [V4_RESULTS.md](V4_RESULTS.md), [V4_STAGE_RESULTS.md](V4_STAGE_RESULTS.md), [V3_RESULTS.md](V3_RESULTS.md) | experiment logs and results per version |
 | [PIPELINE_V5.md](PIPELINE_V5.md), [PIPELINE_V4.md](PIPELINE_V4.md), [PIPELINE_V3.md](PIPELINE_V3.md), [PIPELINE.md](PIPELINE.md) | technical reference per version (PIPELINE.md = midterm) |
 | [V5_EXPLAINER.md](V5_EXPLAINER.md) | team brief for v5b (superseded by CURRENT_PIPELINE.md) |
 | [RETRIEVAL_STUDY.md](RETRIEVAL_STUDY.md) | v4 coarse-retrieval study: yaw scan, grids, re-ranker, misses |
@@ -370,7 +381,7 @@ Every key added since v3 defaults to the previous version when it is missing, so
 
 1. **Never tune or choose anything on the held-out seeds 23–26.**
    - Fit on **Set A** (even rows, seed 7), confirm on **Set B** (odd rows, seed 7).
-   - The held-out 500 is run once per adopted version, for the final figure only. It has been used 5 times: midterm, v3, v4, v5b, v6b.
+   - The held-out 500 is run once per adopted version, for the final figure only. It has been used 5 times: midterm, v3, v4, v5b, v6b. It was not run for v8 (user's decision).
 2. **All three sets use the same 500 images** (only prior offsets differ). Any training on dev images needs an agreed split by image, or external data.
 3. **Adopt a change only if** it improves Set A and holds on Set B with no new wrong answers. Mean time must stay ≤ 12–15 s per frame.
 4. **Commit only changes that improve the score.** Put every change behind a config key whose default reproduces the previous version. Record negative results in `docs/`.
@@ -394,6 +405,7 @@ All scores are points out of 2500 (Set A / B) or 5000 (held-out); "wrong" is the
 | v5b (23 Nov) | LightGlue early exit off; LightGlue tiles in satwarp's order; LightGlue gate refit (v5); satwarp rescue (3 strongest fits at ±4 m) run **after** LightGlue | 2042 | 2038 | 3984 (79.7 %) | 2 |
 | **v6b (23 Nov)** | rescue variant pass (first 5 candidates, inverted thermal and upscale 1.5, +2 s); dominant-fit rule; v2 reserve 2.5 s, loop ends 1.5 s early | **2102** | **2048** | **4024 (80.5 %)** | 2 (same as v5b) |
 | v7 (23–24 Nov) | timing keys (v6c) score-neutral, not adopted; record mode shown deterministic; three ideas sized and dropped; stale unit test fixed | 2102 (v6c) | 2038 (v6c) | not run | — |
+| **v8 (26–28 Nov)** | separate MIND pass below 200 m: top-1 MIND peak, 7 satwarp checks, ≥ 30 inliers and ≥ 2× rival, MIND cache prefetch; takes v2's slot there | **2132** | **2082** | not run (user) | 0 on A + B |
 
 **Rejected along the way** (details in SUGGESTIONS.md §4 and the version logs):
 
@@ -459,7 +471,7 @@ The full list, with status and evidence, is in [SUGGESTIONS.md](SUGGESTIONS.md).
    - Matcher (SuperPoint + MINIMA-LightGlue) on thermal ↔ satellite-render pairs: up to about 20–25 declined frames per set.
    - Possibly a cross-modal coarse descriptor: about 20 frames per set not in the list.
    - **First decide the training images** (rule 2) and **set up the comparison**: record mode plus `sim_budget_v5.py` extended with the v6 rescue (item 1.7).
-2. **Packaging v6b into the container.** Copy `deploy/` and update `runtime_config.py` for the v6b weights, re-ranker and DINOv2 index; then test with the team_kit harness.
+2. **Packaging v8 into the container.** Copy `deploy/` and update `runtime_config.py` for the v8 weights, re-ranker, DINOv2 index and the MIND 2 m cache (`geolocate.py prepare` does not build the MIND cache yet); then test with the team_kit harness.
 3. **Final-phase coverage** (`docs/FINAL_PLAN.md`):
    - high-altitude and night robustness (postponed by the user);
    - Jetson timing and TensorRT;

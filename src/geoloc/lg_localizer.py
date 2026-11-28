@@ -30,7 +30,7 @@ import math
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -176,7 +176,8 @@ class LGLocalizer:
             # v5 step 10: MIND coarse peaks interleaved into the satwarp list below alt_split_m (off unless
             # hybrid.mind_coarse is set).  The MIND cache is registered on the map by (resolution, channels):
             # it must be on the same grid as the CFOG cache (checked here).
-            mc = self.hy.get("mind_coarse")
+            # v8: hybrid.mind_pass (a separate MIND verification pass, see _branch_mind) uses the same cache.
+            mc = self.hy.get("mind_coarse") or self.hy.get("mind_pass")
             if mc:
                 js = Path(mc["cache"])
                 meta = json.loads(js.read_text())
@@ -308,11 +309,25 @@ class LGLocalizer:
         t_coarse = diag["t_coarse"]
         branches: Dict[str, Dict[str, Any]] = {}
         self._sw_pending = None          # never carry a deferred rescue over from the previous frame
+        self._sw_extra = []              # v8: the rescue's extra fits (rivals for the MIND pass)
         # v6: hybrid.v2_min_time_s raises v2's reserved minimum (v5b 1.5 s; v2 needs ~1.4 s after its loop stops)
         min_t = dict(_MIN_TIME, v2=float(hy.get("v2_min_time_s") or _MIN_TIME["v2"]))
         # v6c: v2 is skipped only below hybrid.v2_skip_time_s (default: its reserve). In v6b the reserve and the skip
         # threshold were both 2.5 s, so a rescue ending a little late made v2 skip (9 of the 500 held-out frames)
         skip_t = dict(min_t, v2=float(hy.get("v2_skip_time_s") or min_t["v2"]))
+        # v8: hybrid.mind_pass (off when missing = v6b).  Below max_alt_m, after the satwarp rescue and before v2, on
+        # frames nothing has accepted yet: one MIND search, then satwarp on its top peaks (docs/V8_MIND_DEM_FEASIBILITY.md).
+        # The rescue then stops reserve_s (instead of v2's minimum) before the deadline; v2 keeps whatever is left.
+        mp = hy.get("mind_pass")
+        mp_on = bool(mp) and not record and "satwarp" in order and getattr(self, "mind_res", None) is not None \
+            and cam.alt < float(mp.get("max_alt_m", hy["alt_split_m"])) \
+            and abs(float(coarse.get("cres") or 0.0) - self.mind_res) < 1e-6
+        tail = max(min_t["v2"], float(mp.get("reserve_s", 3.5))) if mp_on else min_t["v2"]
+        if mp_on:
+            order.insert(order.index("v2") if "v2" in order else len(order), "mindpass")
+            skip_t["mindpass"] = float(mp.get("min_time_s", 1.0))
+            if mp.get("prefetch", True):
+                self._mind_prefetch(x0, y0)
         # with hybrid.mind_coarse the satwarp cap counts from here, so it covers the candidate list (incl. the
         # MIND search) as in v4, where the list was built inside the satwarp branch
         t_sw_anchor = time.perf_counter() if hy.get("mind_coarse") else None
@@ -340,8 +355,8 @@ class LGLocalizer:
                 if any(branches.get(n, {}).get("accept") for n in order):
                     break
                 if name == "sw_rescue":
-                    # needs a pending rescue and time for it before v2's minimum
-                    rdl = deadline - min_t["v2"]
+                    # needs a pending rescue and time for it before v2's minimum (v8: or the MIND pass reserve)
+                    rdl = deadline - tail
                     if rdl - now > 0.3:
                         b = self._branch_sw_rescue(rdl)
                         if b is not None:
@@ -367,8 +382,11 @@ class LGLocalizer:
                     sw_dl = min(deadline, (t_sw_anchor or now) + float(hy["satwarp"]["max_time_s"]))
                 b = self._branch_sw(raw, img, cam, gamma, x0, y0, coarse,
                                     (now + 30.0) if record else sw_dl, sw,
-                                    rescue_deadline=(now + 60.0) if record else deadline - min_t["v2"],
+                                    rescue_deadline=(now + 60.0) if record else deadline - tail,
                                     defer_rescue=defer and name == "satwarp")
+            elif name == "mindpass":
+                b = self._branch_mind(raw, img, cam, gamma, x0, y0, branches.get("satwarp") or {},
+                                      deadline - float(mp.get("end_margin_s", 0.3)))
             else:
                 # v2's verification loop stops at time_budget_s after the t0 it is given
                 # v6: hybrid.v2_end_margin_s ends v2's loop that much before the deadline (its post-processing
@@ -398,7 +416,8 @@ class LGLocalizer:
         if final is None and hy.get("agree"):
             # no gate accepted: two branches whose positions agree within max(3 sigma, 25 m)
             # answer with the higher-priority one (independent methods agreeing)
-            okb = [n for n in order if branches.get(n, {}).get("ok")]
+            # v8: the MIND pass answers only through its own rule, never through the agreement rule
+            okb = [n for n in order if branches.get(n, {}).get("ok") and n != "mindpass"]
             for i, a_ in enumerate(okb):
                 xa, ya = self.map.lonlat_to_xy(branches[a_]["lon"], branches[a_]["lat"])
                 for b_ in okb[i + 1:]:
@@ -630,9 +649,95 @@ class LGLocalizer:
         # v6c: rescue.variant_max_alt_m limits the variant pass to low altitude (missing = every altitude, as v6b)
         vmax = rs.get("variant_max_alt_m")
         variants = rs.get("variants") if vmax is None or cam is None or cam.alt < float(vmax) else None
-        return sw.rescue(cands, sig, rdl, top=int(rs.get("top", 3)), step_m=float(rs.get("step_m", 4.0)),
-                         variants=variants, variant_top=int(rs.get("variant_top", 0)) if variants else 0,
-                         variant_deadline=vdl, raw=raw, cam=cam, gamma_deg=gamma)
+        out = sw.rescue(cands, sig, rdl, top=int(rs.get("top", 3)), step_m=float(rs.get("step_m", 4.0)),
+                        variants=variants, variant_top=int(rs.get("variant_top", 0)) if variants else 0,
+                        variant_deadline=vdl, raw=raw, cam=cam, gamma_deg=gamma)
+        self._sw_extra = list(out.get("extra_fits") or [])      # v8: rivals for the MIND pass
+        return out
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def mind_decide(mind_fits: Sequence[Dict[str, Any]], pool: Sequence[Tuple[float, bool, float, float]],
+                    sigma_m: float, min_inliers: float, min_ratio: float) -> Optional[Dict[str, Any]]:
+        """v8 MIND-pass rule.  ``mind_fits``: satwarp fits at the MIND peaks (dicts with inliers, geom_ok, x, y);
+        ``pool``: every other fit of the frame as (inliers, geom_ok, x, y).  The best geometry-OK MIND fit is accepted
+        when it has >= min_inliers and >= min_ratio x the best geometry-OK fit (any source) farther than
+        max(3 sigma, 25 m).  None without a geometry-OK MIND fit."""
+        good = [f for f in mind_fits if f["geom_ok"]]
+        if not good:
+            return None
+        best = max(good, key=lambda f: f["inliers"])
+        R = max(3.0 * sigma_m, 25.0)
+        others = [(float(f["inliers"]), True, float(f["x"]), float(f["y"])) for f in good] + list(pool)
+        rival = max([i for i, ok, x, y in others if ok and math.hypot(x - best["x"], y - best["y"]) > R], default=0.0)
+        accept = best["inliers"] >= min_inliers and best["inliers"] >= min_ratio * rival
+        return dict(best=best, rival=float(rival), accept=bool(accept))
+
+    def _mind_prefetch(self, x0, y0) -> None:
+        """v8: page the MIND cache window of this frame's search disc into the OS file cache in a background thread
+        (CPU / disk only, no GPU), so the MIND pass at the end of the cascade does not wait for a cold read.  By then
+        the CFOG cache, the tiles and the 0.5 m mosaic have usually pushed it out (cold read 2.2 s vs 0.8 s warm)."""
+        import threading
+        th = getattr(self, "_mp_thread", None)
+        if th is not None and th.is_alive():
+            return
+        meta, arr = self.map._cache[(round(self.mind_res, 6), self.mind_n)]
+        L, T = meta["origin"]
+        res = float(meta["resolution"])
+        half = self._radius() + 400.0                      # the disc plus the template extent
+        K, H, W = arr.shape
+        c0, c1 = max(0, int((x0 - half - L) / res)), min(W, int((x0 + half - L) / res) + 1)
+        r0, r1 = max(0, int((T - y0 - half) / res)), min(H, int((T - y0 + half) / res) + 1)
+
+        def touch():
+            try:
+                for r in range(r0, r1, 256):
+                    np.asarray(arr[:, r:min(r + 256, r1), c0:c1]).max()
+            except Exception:                              # best effort only
+                pass
+
+        self._mp_thread = threading.Thread(target=touch, daemon=True)
+        self._mp_thread.start()
+
+    def _branch_mind(self, raw, img, cam, gamma, x0, y0, swb, deadline) -> Dict[str, Any]:
+        """v8 (hybrid.mind_pass): MIND nominal-template search over the whole disc, then satwarp at its top_k peaks
+        (base input at the peak and at +-step_m diagonal shifts, then the rescue's variant inputs at the peak), decided
+        with mind_decide against every satwarp / rescue fit of the frame.  MIND's peaks never enter satwarp's list."""
+        mp = self.hy["mind_pass"]
+        t = time.perf_counter()
+        sig = sigma_for(cam.alt / max(self.calib["alt_scale"], 1e-6), cam.fx)
+        temps = self.dense._templates(img, cam, self.mind_res, gamma, [0.0], [1.0], self.mind_n, "mind")
+        t_tm = time.perf_counter() - t
+        peaks, info = self.dense._search(temps, self.mind_res, x0, y0, self._radius(), int(mp.get("n_peaks", 20)),
+                                         self.mind_n, "mind")
+        release()
+        t_search = time.perf_counter() - t
+        feats: Dict[str, float] = {"mp_t_search": t_search, "mp_n_peaks": float(len(peaks)), "mp_t_templates": t_tm}
+        for k, v in ((info or {}).get("timing") or {}).items():
+            feats[f"mp_{k}"] = float(v)
+        if peaks:
+            feats.update(mp_px=float(peaks[0]["x"]), mp_py=float(peaks[0]["y"]))
+        top = [(p["x"], p["y"]) for p in peaks[:int(mp.get("top_k", 1))]]
+        variants = mp.get("variants")
+        if variants is None:
+            variants = (self.hy["satwarp"].get("rescue") or {}).get("variants") or []
+        fits = self.satwarp.check_points(top, deadline, step_m=float(mp.get("step_m", 4.0)), variants=variants,
+                                         raw=raw, cam=cam, gamma_deg=gamma) if top else []
+        pool = [(float(f[1]), bool(f[2]), float(f[3]), float(f[4])) for f in (swb.get("fits") or [])]
+        pool += [(float(f[1]), bool(f[2]), float(f[3]), float(f[4])) for f in (self._sw_extra or [])]
+        dec = self.mind_decide(fits, pool, sig, float(mp.get("min_inliers", 30)), float(mp.get("min_ratio", 2.0)))
+        feats.update(mp_n_checked=float(len(fits)), mp_t=time.perf_counter() - t)
+        out = dict(t=time.perf_counter() - t, feats=feats,
+                   fits=[(f["rank"], f["inliers"], bool(f["geom_ok"]), round(f["x"], 1), round(f["y"], 1),
+                          f["source"]) for f in fits])
+        if dec is None:
+            return dict(out, ok=False, accept=False, reason="no_valid_fit" if top else "no_peaks")
+        b = dec["best"]
+        feats.update(mp_inliers=float(b["inliers"]), mp_rival=dec["rival"], mp_rank=float(b["rank"]),
+                     mp_var=float({"mind": 0, "mind_jit": 1}.get(b["source"], 2)))
+        lon, lat = self.map.xy_to_lonlat(b["x"], b["y"])
+        return dict(out, ok=True, accept=dec["accept"], lat=float(lat), lon=float(lon), conf=float(dec["accept"]),
+                    reason="accepted" if dec["accept"] else "rule")
 
     def _sw_finish(self, pre, rescued, cands, cam, t_used) -> Dict[str, Any]:
         s = self.hy["satwarp"]
