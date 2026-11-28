@@ -173,3 +173,17 @@ on 71 v7 frames and produced 4 answers; the probe measured both inputs as harmfu
 pass), r4_up3 (3x), r4_up3src1 (3x + 1 source px, 4 s), r4_win (window indices up to 4650 m, E3).
 Tested locally: with the main pass forced to fail, the 3x variant found the true place (158 inliers, 12.7 m)
 and the matcher state was restored.
+
+### Round 4 results (28 Nov 2026, runs `pokhran_r4_1127_1912_*`)
+
+| Run | Points | vs v7 | Map halves (W / E / S / N) | Answered | Wrong |
+|---|---|---|---|---|---|
+| v7 | 3781 | | | 442 | 0 |
+| r4_novar (no second look) | 3761 | -20 | -20 / 0 / -3 / -17 | 439 | 0 |
+| r4_up3 | 3791 | +10 | +10 / 0 / -3 / +13 | 442 | 0 |
+| r4_up3src1 | 3797 | +16 | +16 / 0 / -3 / +19 | 443 | 0 |
+| **r4_win = v7.1** | **3813** | **+32** | +32 / 0 / 0 / +32 | 445 | 0 |
+
+Only 4-8 frames change per run (runs are deterministic: 0 changes below 300 m). v7.1 adopted; the existing
+second look is kept (worth +20); 3x second-look variants not adopted (lose on the south half). Conclusion:
+matcher settings are exhausted for the 42 hard frames; a different matcher is needed (dense matcher probe).

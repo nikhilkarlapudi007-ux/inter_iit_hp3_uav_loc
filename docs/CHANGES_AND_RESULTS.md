@@ -106,3 +106,16 @@ Pokhran; Dahisar calibration constants on Pokhran.
 | Pose on wider matches / pooled fits / dense refinement | record-only round, to build |
 | Jetson timing (Orin Nano), official harness on the x86 twin | team |
 | Package v7.1 into the container | open |
+
+## 7. Plan for the final week (28 Nov - ~5 Dec)
+
+Order chosen by expected gain on the *unseen* final, not on Pokhran.
+
+| Day | Work | Why |
+|---|---|---|
+| 1 | Round 5 results: Dahisar + Airbus (unseen region / camera / satellite), band choice, night proxy. Dense matcher (MINIMA-RoMa, tiny RoMa) probe on the 42 hard frames. | generalisation check; biggest remaining loss |
+| 2 | If the probe is good: dense matcher as the second look (top 1-3 candidates, only when nothing is accepted), run on Pokhran + Dahisar, map-half check. Record-only precision round (wider matches, pooled fits). | 420 + part of 639 points |
+| 3 | Jetson timing and memory (Orin Nano run, official harness on the x86 twin). Speed fixes where needed (fewer candidates at altitude, lighter matcher, TensorRT). | a frame past 30 s scores 0 |
+| 4 | Robustness fixes from round 5 (night: inverted second look or polarity-aware matching; bands; calibration constants off if the pose fit covers them on Dahisar). | night and new cameras in the final |
+| 5 | Package the final model into the container; test with the harness and on the Orin Nano; 100 x 100 km preparation timing. | the submission must run |
+| 6 | Freeze. One held-out run (new seeds) for the final figure; final report. | an honest number |

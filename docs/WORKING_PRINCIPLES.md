@@ -1,6 +1,16 @@
 # Working principles and session summary (read first; paste into every new chat)
 
-## THE GOAL: produce the best model for the final, unseen data
+## THE GOAL: produce the best model for the final, unseen data - ROBUST above all
+
+**Robustness comes first.** The model must perform really well on the final's unseen region, flights and
+camera, by day and by night, at 100-3000 m. Every change is judged by how it will do there, not by its
+Pokhran score: tune on Pokhran, confirm on unseen map halves AND on a second dataset (Dahisar + Airbus),
+stress-test (night proxy, high altitude, other bands), and prefer per-image methods over fitted constants.
+A smaller gain that holds everywhere beats a bigger one that holds only on Pokhran.
+
+**Document every significant improvement as it happens**, for the team leader: a dated entry in the
+findings log of `docs/CHANGES_AND_RESULTS.md` (what, why, the numbers, how it was checked) and the
+version table, then push the branch.
 
 Everything below serves this one goal. The final is a new region, new flights, maybe a new camera,
 100-3000 m, day and night, on a Jetson Orin NX in 30 s per frame. A model that is tuned to our dev data but
