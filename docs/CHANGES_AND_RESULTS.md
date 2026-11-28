@@ -9,9 +9,9 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 | Date | Finding / update |
 |---|---|
 | 28 Nov | **Local blur probe** (laptop CPU, Airbus RGB map, 43 Dahisar frames: the 27 where v6b and v7.1 disagree + 16 others, inliers at the truth and at decoys): at shrink 1.2-1.7 (120-150 m) median inliers at the truth: no blur 22, 1 px blur **10**, ramp **26**; above 2x (270-300 m) ramp = blur. Accept rule (>= 25 and >= 1.5x best decoy) passes: disagreeing frames 6 / 6 / **8**, others 16 / 14 / 15. Per frame the effect is noisy (blur helps some low frames, hurts others), so the HPC run decides. |
-| 28 Nov | **Round 7 prepared** (`slurm/submit_round7.sh`): v7.1 without blur, and the v7.2 candidate (`configs/pipeline_config_v7_2_candidate.yaml`, `render_blur_ramp: [1, 2]`: the 1 px blur scaled by how much the satellite is shrunk into the render, r = frame GSD / map level res; 0 for an enlarged render, full from 2x). Per image and follows the map resolution, no dataset constant. Dahisar + Pokhran, Set A + B. |
+| 28 Nov | **Round 7 prepared** (`slurm/submit_round7.sh`): v7.1 without blur, and the v7.2 candidate (`configs/pipeline_config_v7_2_candidate.yaml`, `render_blur_ramp: [1, 2]`: the 1 px blur scaled by how much the satellite is shrunk into the render, r = frame GSD / map level res; 0 for an enlarged render, full from 2x). Per image and follows the map resolution, no dataset constant. Dahisar (red-band map) + Pokhran, Set A + B. |
 | 28 Nov | **Round 5, Dahisar + Airbus RGB: v7.1 loses to v6b** (all frames 100-351 m): v6b 2260 + 2298 = **4558**, v7.1 2242 + 2250 = **4492 (-66)**, 0 wrong in both. The changed frames are almost all < 150 m; at the true place satwarp finds far fewer inliers under the 1 px render blur (e.g. 36 -> 13, 51 -> 11, 54 -> 12) with the same candidate list. Cause: a frame at 100-150 m has GSD ~0.5-0.8 m, (Dahisar fx = 200: 0.52 m at 100 m, 0.79 m at 150 m), so the render is about the map's own resolution or enlarged and the blur only removes real detail. Pokhran gained from the blur at altitude, where the render is shrunk 2-4x. -> round 7. |
-| 28 Nov | **Round 5, bands (partial)**: v7.1 on NIR (band 4) Set B 2174 vs RGB 2250; RGB+NIR Set A 2242 = RGB. RGB stays the default so far; NIR Set A and RGB+NIR Set B rerun. |
+| 28 Nov | **Round 5 band test was broken; redo = round 5b** (`slurm/submit_round5b.sh`): `sbatch --export=ALL,BANDS=1,2,3` splits on the commas, so the "RGB" and "RGB+NIR" Dahisar maps were both **band 1 (red) only** (log: `bands [1] of 6`; the two files are identical). NIR (band 4) was right. Measured: red **4492**, NIR **4358 with 3 wrong answers** (v7.1, Set A + B). So NIR alone is out. All "RGB" Dahisar numbers above are red-band maps (v6b vs v7.1 is still a fair comparison: same map). Fix: bands go as a 3rd argument to the prepare jobs; round 5b builds a real RGB-mean map and an RGB+NIR map. |
 | 28 Nov | **Night proxy, both sets** (Pokhran, inverted thermal, v7.1): **3561 / 5000 (71.2 %) vs 3813 (76.3 %)**, 0 wrong. 0-300 m 83.0 vs 85.9, 300-1000 m 79.5 vs 83.5, 1000-2000 m 61.2 vs 70.5, >= 2000 m 29.1 vs 26.9. Most of the loss is precision (1 sigma answers 261 vs 297) and 8 more matcher failures. A full polarity flip costs ~5 points of score: robust enough, no urgent fix. |
 | 28 Nov | **HPC note**: when one of our jobs ends on a node, our other jobs on the same node are killed (signal 9; seen on gpu01 twice, and for another user). A rerun with the same RUN_ID resumes from `bench.partial.jsonl`. RoMa probe failed because `romatch` uses a compiled CUDA add-on on Linux; fixed (`use_custom_corr=False`, the pure-torch path the laptop test used). |
 | 28 Nov | **Dense matcher (MINIMA-RoMa) works locally** (real Dahisar frames, Airbus map): 267 / 165 inliers at the true place vs 191 / 143 for SuperPoint + LightGlue, but 31-38 at a wrong place 900 m away (SuperPoint: 0). Needs its own, stricter accept rule. Round 6 probes it on all 367 Pokhran frames >= 600 m against decoys. |
@@ -44,7 +44,7 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 | 1 px blur of the satellite render (`render_blur_px: 1.0`) | the render is sharper than the thermal frame; probe: most accepted, fewest decoys | round 3, map halves +20 to +123 | **+143**, 10 more answers, faster |
 | Window indices up to 4.65 km (`window_sides`) | windows stopped at 590 m while a 3 km frame sees 4.8 km | round 4, map halves 0 / +32, never negative | **+32**, 3 more answers |
 | Second-look variants configurable (`rescue.variants` take `blur`, `src`) | the existing inputs measured poorly in the probe | round 4: alternatives mixed | infrastructure only |
-| `--bands` for the map builder | multi-band order is not in the files | round 5: NIR worse than RGB on Set B, RGB+NIR = RGB on Set A | RGB default (2 runs pending) |
+| `--bands` for the map builder | multi-band order is not in the files | round 5: NIR alone 4358 with 3 wrong vs red band 4492, 0 wrong; RGB mean / RGB+NIR in round 5b (round 5 maps were red only, job bug) | NIR alone rejected; default pending |
 | Render blur scaled by the shrink factor (`render_blur_ramp`) | fixed 1 px blur loses Dahisar frames < 150 m (round 5: v7.1 -66 vs v6b) | round 7 | pending |
 | 3x SuperPoint upscale as the main setting | probe recovered 12 hard frames | round 3: +75 total but **-42 / -36 on two unseen map halves** | **rejected** |
 
@@ -109,7 +109,7 @@ Pokhran; Dahisar calibration constants on Pokhran.
 
 | Item | Status |
 |---|---|
-| Round 5: Dahisar + Airbus bands, night proxy | night done; Dahisar NIR A / RGB+NIR B rerun (killed by the node) |
+| Round 5: Dahisar + Airbus bands, night proxy | done; band test redone as round 5b (`slurm/submit_round5b.sh`) |
 | Round 6: MINIMA-RoMa probe | resubmitted after the `local_corr` fix |
 | Round 7: blur by shrink factor (v7.2 candidate) | prepared (`slurm/submit_round7.sh`) |
 | Pose on wider matches / pooled fits / dense refinement | record-only round, to build |

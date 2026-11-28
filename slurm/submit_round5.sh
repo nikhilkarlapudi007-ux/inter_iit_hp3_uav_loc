@@ -17,8 +17,8 @@ declare -A BANDSET=( [dahiser_rgb]="1,2,3" [dahiser_nir]="4" [dahiser_rgbn]="1,2
 declare -A PREP
 for m in dahiser_rgb dahiser_nir dahiser_rgbn; do
   if [ -f "$HOME/nikhil_hp3/maps/$m/mosaic_1m_dinov2_4650.npz" ]; then echo "map $m already built"; PREP[$m]=""; continue; fi
-  jc=$(sbatch --parsable --export=ALL,BANDS=${BANDSET[$m]} $W/prepare_map_cpu.sbatch $m "$DD/small_sat_area")
-  jg=$(sbatch --parsable --dependency=afterok:$jc --export=ALL,BANDS=${BANDSET[$m]} $W/prepare_map.sbatch $m "$DD/small_sat_area")
+  jc=$(sbatch --parsable $W/prepare_map_cpu.sbatch $m "$DD/small_sat_area" ${BANDSET[$m]})
+  jg=$(sbatch --parsable --dependency=afterok:$jc $W/prepare_map.sbatch $m "$DD/small_sat_area" ${BANDSET[$m]})
   echo "map $m (bands ${BANDSET[$m]}): CPU job $jc, GPU job $jg"; PREP[$m]="--dependency=afterok:$jg"
 done
 R=r5_$TAG; deps=""; dspec=""
