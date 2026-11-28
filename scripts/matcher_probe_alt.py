@@ -48,6 +48,9 @@ VARIANTS = {
     # boresight give the matcher more inliers?  (cam_* keys change the camera, not the verifier)
     "cal": dict(cam_dyaw=2.86, cam_scale=0.976),
     "cal_blur2": dict(cam_dyaw=2.86, cam_scale=0.976, render_blur_px=2.0),
+    # dense, detector-free matcher (src/geoloc/dense_match.py: MINIMA-RoMa) instead of SuperPoint + LightGlue
+    "roma": dict(dense="minima_roma"),
+    "roma_blur1": dict(dense="minima_roma", render_blur_px=1.0),
 }
 BASE_ATTRS = dict(render_blur_px=0.0, src_px_per_px=2.0, thermal_prep="kit")
 
@@ -64,6 +67,8 @@ def report(path: Path, min_inl: int = 25, min_ratio: float = 1.5) -> int:
     piv["base_answered"] = piv.base_answered.fillna(False).astype(bool)
     piv["accept"] = (piv.near >= min_inl) & (piv.near >= min_ratio * piv.decoy)
     piv["fooled"] = (piv.decoy >= min_inl) & (piv.decoy * min_ratio > piv.near)
+    # a stricter rule as well: a dense matcher produces many more matches, so its inlier scale differs
+    piv["accept_strict"] = (piv.near >= 2 * min_inl) & (piv.near >= 3.0 * piv.decoy)
     err = d[d.pos == "near"].set_index(["filename", "variant"])[["fit_err", "pose_p1_w_err", "pose_free_w_err"]]
     piv = piv.join(err, on=["filename", "variant"])
     for c in ("fit_err", "pose_p1_w_err", "pose_free_w_err"):
@@ -84,6 +89,7 @@ def report(path: Path, min_inl: int = 25, min_ratio: float = 1.5) -> int:
                          "recovered (v6b had no answer)": int((g.accept & ~g.base_answered).sum()),
                          "lost (v6b answered)": int((~g.accept & g.base_answered).sum()),
                          "fooled by a decoy": int(g.fooled.sum()),
+                         "accepted, strict rule (>= 50, >= 3x decoy)": int(g.accept_strict.sum()),
                          "median inliers near truth": g.near.median(), "median best decoy": g.decoy.median(),
                          "within 1 sigma, similarity %": 100 * (ok.fit_err_sig <= 1).mean() if len(ok) else np.nan,
                          "within 1 sigma, pose p1 %": 100 * (ok.pose_p1_w_err_sig <= 1).mean() if len(ok) else np.nan,
@@ -145,6 +151,13 @@ def main() -> int:
                     KIT_A["tile_keypoints"], KIT_A["crop_keypoints"], True)
     if hy.get("lightglue_depth_confidence") is not None:
         engine.matcher.conf.depth_confidence = float(hy["lightglue_depth_confidence"])
+    dms = {}
+    for vn in a.variants:
+        kind = VARIANTS[vn].get("dense")
+        if kind and kind not in dms:
+            from src.geoloc.dense_match import DenseMatcher
+            dms[kind] = DenseMatcher(kind, str(ROOT / "weights" / "dense" / f"{kind}.pth"), device=dev, n_matches=2000)
+            print(f"dense matcher {kind} loaded", flush=True)
     sw = SatWarp(mosaic, engine, pad=float(s["pad"]), upscale=float(s["upscale"]), max_keypoints=s.get("max_keypoints"),
                  dominant=s.get("dominant"), pose_record=True)
     base = dict(BASE_ATTRS, up=sw.up, max_kp=sw.max_kp)
@@ -202,7 +215,7 @@ def main() -> int:
 
         for vname in a.variants:
             vs = VARIANTS[vname]
-            ov = dict(base, **{k: v for k, v in vs.items() if k != "invert" and not k.startswith("cam_")})
+            ov = dict(base, **{k: v for k, v in vs.items() if k not in ("invert", "dense") and not k.startswith("cam_")})
             for k, v in ov.items():
                 setattr(sw, k, v)
             camv = cam
@@ -216,7 +229,7 @@ def main() -> int:
                 continue
             for pname, x, y in pos:
                 np.random.seed(7); cv2.setRNGSeed(7); torch.manual_seed(7)
-                v = sw.verify(q, x, y)
+                v = sw.verify_dense(q, x, y, dms[vs["dense"]]) if vs.get("dense") else sw.verify(q, x, y)
                 row = dict(filename=r.filename, alt=r.alt, sigma=sig, th_range=float(p99 - p1), base_answered=base_answered,
                            variant=vname, pos=pname, inliers=v["inliers"], matches=v["matches"],
                            geom_ok=bool(v["geom_ok"]), n_kp=q["n_kp"], scale=v.get("scale"), rot=v.get("rot"),

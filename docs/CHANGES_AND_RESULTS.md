@@ -8,6 +8,8 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 | Date | Finding / update |
 |---|---|
+| 28 Nov | **Dense matcher (MINIMA-RoMa) works locally** (real Dahisar frames, Airbus map): 267 / 165 inliers at the true place vs 191 / 143 for SuperPoint + LightGlue, but 31-38 at a wrong place 900 m away (SuperPoint: 0). Needs its own, stricter accept rule. Round 6 probes it on all 367 Pokhran frames >= 600 m against decoys. |
+| 28 Nov | **Night proxy, Set A** (Pokhran, every thermal frame brightness-inverted, v7.1): 1784 / 2500 (71.4 %) vs 1888 (75.5 %) normal: a full polarity flip costs ~4 points of score. Set B pending. |
 | 28 Nov | **Round 5 submitted**: v7.1 on Dahisar frames with the Airbus Pleiades Neo 6-band image (unseen region, camera and satellite type; all 500 Dahisar frames lie inside it), three band choices, and a night proxy (Pokhran with brightness-inverted thermal frames). |
 | 28 Nov | **Spec check**: `team_kit/interface/SPEC.md` (which overrides the PS PDF) says the final map is Cartosat-3 panchromatic 0.28 m, like Pokhran (tentative). The PS PDF says Airbus 6-band. We hedge for both. |
 | 28 Nov | **Band handling risk**: for multi-band rasters the map builder averages bands 1-3 (R, G, B for Airbus). The files carry no band names; RGB and NIR correlate only 0.57. Added `--bands`. |

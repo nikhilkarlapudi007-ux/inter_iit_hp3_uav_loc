@@ -12,6 +12,11 @@ v5: detector-free cross-modal matchers for the satwarp verifier (thermal frame v
 * ``minima_xoftr``: XoFTR (https://github.com/OnderT/XoFTR, cloned to ``third_party/XoFTR``) with the
   MINIMA weights (``minima_xoftr.ckpt``).  XoFTR is trained with image0 = visible, image1 = thermal.
 
+* ``minima_roma``: RoMa (https://github.com/Parskatt/RoMa, ``pip install romatch``, MIT) with the MINIMA
+  multimodal weights (``minima_roma.pth``, Apache-2.0) and the DINOv2 ViT-L/14 backbone
+  (``dinov2_vitl14_pretrain.pth``, Apache-2.0), both in ``weights/dense/``. Dense: every region of the frame
+  is matched, not only corners, for soft low-detail thermal frames (docs/CHANGES_AND_RESULTS.md section 4).
+
 Nothing here is used unless a config enables it (``hybrid.satwarp.dense_matcher``); v4 is unchanged.
 """
 from __future__ import annotations
@@ -55,6 +60,20 @@ def _load_xoftr(weights: str):
     return model
 
 
+def _load_roma(weights: str, device: str, coarse_res: int = 560, upsample: bool = False):
+    import torch
+    from romatch import roma_outdoor
+    dino = ROOT / "weights" / "dense" / "dinov2_vitl14_pretrain.pth"
+    if not Path(weights).exists() or not dino.exists():
+        raise FileNotFoundError(f"RoMa needs {weights} and {dino}")
+    sd = torch.load(weights, map_location="cpu", weights_only=False)
+    sd = sd.get("state_dict", sd)
+    dsd = torch.load(dino, map_location="cpu", weights_only=False)
+    amp = torch.float16 if str(device).startswith("cuda") else torch.float32
+    return roma_outdoor(device, weights=sd, dinov2_weights=dsd, coarse_res=coarse_res, upsample_preds=upsample,
+                        amp_dtype=amp)
+
+
 def _load_loftr(weights: str):
     import torch
     from kornia.feature import LoFTR
@@ -68,18 +87,23 @@ def _load_loftr(weights: str):
 
 class DenseMatcher:
     def __init__(self, kind: str, weights: str, device: str = "cuda", upscale: float = 2.0,
-                 min_conf: float = 0.0, max_side: int = 1280, erode_px: int = 7) -> None:
+                 min_conf: float = 0.0, max_side: int = 1280, erode_px: int = 7, n_matches: int = 2000,
+                 coarse_res: int = 560) -> None:
         import torch
         self.torch = torch
         self.kind, self.up, self.min_conf, self.max_side, self.erode = kind, float(upscale), float(min_conf), int(max_side), int(erode_px)
         self.device = device
-        if kind == "minima_loftr":
+        self.n_matches = int(n_matches)
+        if kind == "minima_roma":
+            self.model = _load_roma(weights, device, coarse_res=coarse_res)
+        elif kind == "minima_loftr":
             self.model = _load_loftr(weights)
         elif kind == "minima_xoftr":
             self.model = _load_xoftr(weights)
         else:
             raise ValueError(f"unknown dense matcher {kind!r}")
-        self.model = self.model.eval().to(device)
+        if kind != "minima_roma":            # RoMa is built on the device and keeps its own train(False)
+            self.model = self.model.eval().to(device)
 
     def _prep(self, img: np.ndarray, up: float) -> Tuple[np.ndarray, float]:
         h, w = img.shape[:2]
@@ -87,8 +111,22 @@ class DenseMatcher:
         H, W = int(round(h * s / 8)) * 8, int(round(w * s / 8)) * 8      # multiple of 8 (coarse 1/8)
         return cv2.resize(img, (W, H), interpolation=cv2.INTER_CUBIC if s > 1 else cv2.INTER_AREA), (W / w, H / h)
 
+    def _match_roma(self, thermal: np.ndarray, render: np.ndarray):
+        from PIL import Image
+        torch = self.torch
+        im_t = Image.fromarray(thermal).convert("RGB")
+        im_r = Image.fromarray(render).convert("RGB")
+        with torch.inference_mode():
+            warp, cert = self.model.match(im_t, im_r, device=self.device)
+            m, c = self.model.sample(warp, cert, num=self.n_matches)
+            kt, kr = self.model.to_pixel_coordinates(m, thermal.shape[0], thermal.shape[1], render.shape[0], render.shape[1])
+        return kt.float().cpu().numpy(), kr.float().cpu().numpy(), c.float().cpu().numpy()
+
     def match(self, thermal: np.ndarray, t_valid: np.ndarray, render: np.ndarray, r_valid: np.ndarray):
         torch = self.torch
+        if self.kind == "minima_roma":            # RoMa resizes internally; pixel coordinates in the original frames
+            a, b, conf = self._match_roma(thermal, render)
+            return self._keep(a, b, conf, t_valid, r_valid)
         t_img, (tsx, tsy) = self._prep(thermal, self.up)
         r_img, (rsx, rsy) = self._prep(render, self.up)
         to_t = lambda a: torch.from_numpy(np.ascontiguousarray(a)).float()[None, None].to(self.device) / 255.0
@@ -105,6 +143,9 @@ class DenseMatcher:
         if len(conf) != len(kt):
             conf = np.ones(len(kt), np.float32)
         a = kt / np.array([tsx, tsy]); b = kr / np.array([rsx, rsy])
+        return self._keep(a, b, conf, t_valid, r_valid)
+
+    def _keep(self, a, b, conf, t_valid, r_valid):
         # keep matches well inside both valid regions (as the SuperPoint path does)
         k = np.ones((self.erode, self.erode), np.uint8)
         tv = cv2.erode(t_valid.astype(np.uint8), k) > 0

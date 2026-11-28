@@ -4,7 +4,7 @@
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G
-#SBATCH --time=06:00:00
+#SBATCH --time=03:00:00
 #SBATCH --output=shell_outputs/out/%x_%j.out
 #SBATCH --error=shell_outputs/err/%x_%j.err
 # Matcher-variant probe (scripts/matcher_probe_alt.py): every variant at the truth, near it and at decoys.
