@@ -8,6 +8,11 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 | Date | Finding / update |
 |---|---|
+| 29 Nov | **Our HPC runs keep the 30 s plan**: `slurm/workers/bench_body.sh` passes `--time-limit` unless the job has `TIME_LIMIT=0`, so every benchmark stays comparable with the earlier rounds while the branch default (for teammates) is "no time limit". |
+| 29 Nov | **Wrong answers, all runs** (8981 answers in every Pokhran and Dahisar bench run so far): **6 wrong, all on Dahisar + Airbus, none on Pokhran**. By path: tile LightGlue alone 2 (both on the NIR-only map, 104-110 m); v2 alone 2 (both at 350 m, the edge of `v2_alone_max_alt_m: 370`); satwarp 1 (25 inliers vs 14 rival, RGB mean); satwarp + v2 agreement 1 (13 inliers, RGB mean). Cost of a fix in right answers (same data): v2 alone only below 200 m (= `alt_split_m`) catches both v2 cases and **costs 0** (all 13 right v2-alone answers are at 109-150 m); every rule against the other three costs 31-206 right answers for 1-2 wrong. -> keep the rest, consider the v2 cap (scored offline on round 8). |
+| 29 Nov | **v7.2 adopted** (`configs/pipeline_config_v7_2.yaml`). Round 7, Set A + B, 0 wrong: Dahisar 4492 -> **4602** (+110; every map half +46 to +64); Pokhran 3813 -> **3804** (-9: 4 frames below 175 m, all still answered, error moving ~1 m across the 1-sigma line; halves -8 / -1 / -9 / 0). No blur at all: Dahisar 4642 but Pokhran **3636 (-177)**: rejected. |
+| 28 Nov | **Round 6, MINIMA-RoMa: does not separate the truth from wrong places** (367 Pokhran frames >= 600 m + 111 lower; truth, near-truth and 3 decoys each; accept = >= 25 inliers and >= 1.5x the best decoy). Fooled by a decoy: RoMa **124**, SuperPoint + 1 px blur **9**; median inliers at the best decoy 57 vs 6. On the hard frames (thermal range > 1100, >= 700 m) it recovers 6-8 frames, but is fooled on 71 of 108. 1-sigma precision 53 % vs 62 %. ~17 s per pair on CPU. Verdict: not as a second look. |
+| 28 Nov | **Round 5b, bands** (v7.1, Dahisar, Set A + B; band passing fixed): red only 4492 / 0 wrong, NIR only 4358 / 3, **RGB mean 4686 / 2**, **RGB + NIR 4744 / 1**. More bands averaged = more points. Default for a 6-band Airbus raster: `--bands 1,2,3,4`. (The final map is more likely Cartosat PAN, one band.) |
 | 29 Nov | **Time limit removed by default** (Nikhil's request): `online.time_limit` (config) / `--time-limit` (`scripts/geolocate.py run`, `scripts/dev_benchmark.py`). Off (default, also when the key is missing) = no deadline anywhere: total budget, satwarp `max_time_s`, rescue and variant caps, v2 loop, LightGlue fine budget, and no per-frame kill in `geolocate.py`. On = the 30 s plan exactly as before. **Results with the limit off are not comparable with earlier runs** (more candidates verified, later branches never skipped). The final submission must run with `--time-limit` (PS: 30 s per frame on the Jetson). |
 | 28 Nov | **Local blur probe** (laptop CPU, Airbus RGB map, 43 Dahisar frames: the 27 where v6b and v7.1 disagree + 16 others, inliers at the truth and at decoys): at shrink 1.2-1.7 (120-150 m) median inliers at the truth: no blur 22, 1 px blur **10**, ramp **26**; above 2x (270-300 m) ramp = blur. Accept rule (>= 25 and >= 1.5x best decoy) passes: disagreeing frames 6 / 6 / **8**, others 16 / 14 / 15. Per frame the effect is noisy (blur helps some low frames, hurts others), so the HPC run decides. |
 | 28 Nov | **Round 7 prepared** (`slurm/submit_round7.sh`): v7.1 without blur, and the v7.2 candidate (`configs/pipeline_config_v7_2_candidate.yaml`, `render_blur_ramp: [1, 2]`: the 1 px blur scaled by how much the satellite is shrunk into the render, r = frame GSD / map level res; 0 for an enlarged render, full from 2x). Per image and follows the map resolution, no dataset constant. Dahisar (red-band map) + Pokhran, Set A + B. |
@@ -33,7 +38,22 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 | v6b | 3296 | 65.9 % | 39.6 | 81.5 | 72.0 | 55.0 | 29.1 | 432 | 0 | 3.6 |
 | v7p (pose fit) | 3638 | 72.8 % | 43.7 | 83.2 | 82.0 | 63.1 | 27.5 | 432 | 0 | 3.6 |
 | v7 (+ blur 1 px) | 3781 | 75.6 % | 45.4 | 85.9 | 83.5 | 68.9 | 24.7 | 442 | 0 | 3.1 |
-| **v7.1 (+ windows)** | **3813** | **76.3 %** | **45.8** | 85.9 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.2 |
+| v7.1 (+ windows) | 3813 | 76.3 % | 45.8 | 85.9 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.2 |
+| **v7.2 (+ blur by shrink factor)** | **3804** | **76.1 %** | **45.6** | 85.1 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.0 |
+
+**Dahisar + Airbus Pleiades Neo** (500 frames, 100-351 m, Set A + B; the 6.6 x 4.1 km image leaves most of the 5 km
+search disc off the map, so compare versions with each other, not with Pokhran):
+
+| Version | Map | Points | Wrong |
+|---|---|---|---|
+| v6b | red band | 4558 | 0 |
+| v7.1 | red band | 4492 | 0 |
+| v7.1, no blur | red band | 4642 | 0 |
+| **v7.2** | red band | **4602** | 0 |
+| v7.1 | NIR | 4358 | 3 |
+| v7.1 | RGB mean | 4686 | 2 |
+| v7.1 | RGB + NIR | 4744 | 1 |
+| v7.2 | RGB mean / RGB + NIR | round 8 | |
 
 ## 3. Every change, why, and its result
 
@@ -46,7 +66,8 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 | Window indices up to 4.65 km (`window_sides`) | windows stopped at 590 m while a 3 km frame sees 4.8 km | round 4, map halves 0 / +32, never negative | **+32**, 3 more answers |
 | Second-look variants configurable (`rescue.variants` take `blur`, `src`) | the existing inputs measured poorly in the probe | round 4: alternatives mixed | infrastructure only |
 | `--bands` for the map builder | multi-band order is not in the files | round 5: NIR alone 4358 with 3 wrong vs red band 4492, 0 wrong; RGB mean / RGB+NIR in round 5b (round 5 maps were red only, job bug) | NIR alone rejected; default pending |
-| Render blur scaled by the shrink factor (`render_blur_ramp`) | fixed 1 px blur loses Dahisar frames < 150 m (round 5: v7.1 -66 vs v6b) | round 7 | pending |
+| Render blur scaled by the shrink factor (`render_blur_ramp`) | fixed 1 px blur loses Dahisar frames < 150 m (round 5: v7.1 -66 vs v6b) | round 7: Dahisar +110 (all halves), Pokhran -9 (precision noise), 0 wrong | **adopted (v7.2)** |
+| No time limit by default (`online.time_limit`, `--time-limit`) | Nikhil's request | - | branch default for the team; our benchmarks keep the 30 s plan |
 | 3x SuperPoint upscale as the main setting | probe recovered 12 hard frames | round 3: +75 total but **-42 / -36 on two unseen map halves** | **rejected** |
 
 ### 3.2 Tools and infrastructure
@@ -76,9 +97,9 @@ Verdicts from the data, and what we would change, from biggest expected gain to 
 
 | Stage | Verdict | Evidence | Best next step |
 |---|---|---|---|
-| **Matcher on hard frames** (no answer, 420 pts) | **wrong tool for these frames**: keypoints need corners; soft, low-detail thermal frames above 1000 m have few. Settings are exhausted (rounds 2-4 move 3-8 of 42 frames). | 42 frames have < 15 inliers *at the true place*; the coarse search found them | **A dense, detector-free matcher** (RoMa / MINIMA-RoMa) on the top 1-3 candidates, only when nothing is accepted. The truth is the first candidate in most of these frames, so 1-3 dense matches fit the time budget. v5 rejected LoFTR / XoFTR at low altitude; RoMa is much stronger on cross-modal and low-texture pairs and must be measured on *these* frames first (probe, then a run). Alternative: fine-tune the matcher on thermal-render pairs from Dahisar + Pokhran, validated on held-out map blocks. |
+| **Matcher on hard frames** (no answer, 420 pts) | **wrong tool for these frames**: keypoints need corners; soft, low-detail thermal frames above 1000 m have few. Settings are exhausted (rounds 2-4 move 3-8 of 42 frames). | 42 frames have < 15 inliers *at the true place*; the coarse search found them | ~~Dense matcher (MINIMA-RoMa)~~: measured in round 6, fooled by decoys 124 times vs 9 (dense matches everywhere). Remaining options: fine-tune SuperPoint / LightGlue on thermal-render pairs from Dahisar + Pokhran (validated on held-out map blocks), or accept these frames as the floor. |
 | **Position** (precision, 639 pts) | improved (v7), not finished | 67 % within 1 sigma; constant along / cross-track offset ~ +5 / -7 m remains | record-only: pose fit on the wider match set (`p05_w` was best on Set B), pooled matches of all agreeing fits, and a dense sub-pixel alignment of render vs thermal at the final pose |
-| **Decision rules** | right as is | 0 wrong in every Pokhran run (v6b, v7, v7.1); v6b on Dahisar: 0 on the tuning sets, 2 on its held-out run | keep; only 110 points are declined-but-right |
+| **Decision rules** | right on Pokhran, **weak spots on a new map** | 0 wrong in 5257 Pokhran answers; 6 wrong in 3724 Dahisar + Airbus answers, all weak evidence (29 Nov entry) | v2 alone only below 200 m (costs 0 right in our data); keep the others (fixes cost 31-206 right answers each) |
 | **Coarse search** (CFOG + FFT) | right as is | truth is a candidate in 495 / 500 | keep; for hilly final terrain, use altitude above ground (public DEM, declared) instead of above take-off |
 | **Candidate re-ranking** | fine | v7.1 windows | keep |
 | **LightGlue tile branch** | dead weight on Pokhran | 0 answers; guard trips above ~700 m | check its value on Dahisar (round 5); drop if it never pays (saves Jetson time) |
@@ -104,28 +125,27 @@ Verdicts from the data, and what we would change, from biggest expected gain to 
 
 v2 answering alone at altitude; thermal inversion as a main input; plain normalisation; render blur 2-3 px;
 3x upscale + 2 px blur; 3x upscale as the main setting (fails the map-half check); LightGlue tile branch on
-Pokhran; Dahisar calibration constants on Pokhran.
+Pokhran; Dahisar calibration constants on Pokhran; MINIMA-RoMa with our accept rule (round 6); no render blur at all
+(round 7: Pokhran -177); NIR band alone (round 5b: 3 wrong).
 
 ## 6. Pending
 
 | Item | Status |
 |---|---|
-| Round 5: Dahisar + Airbus bands, night proxy | done; band test redone as round 5b (`slurm/submit_round5b.sh`) |
-| Round 6: MINIMA-RoMa probe | resubmitted after the `local_corr` fix |
-| Round 7: blur by shrink factor (v7.2 candidate) | prepared (`slurm/submit_round7.sh`) |
+| Round 8: v7.2 on the RGB-mean and RGB + NIR maps; v2-alone cap scored offline | prepared (`slurm/submit_round8.sh`) |
 | Pose on wider matches / pooled fits / dense refinement | record-only round, to build |
 | Jetson timing (Orin Nano), official harness on the x86 twin | team |
-| Package v7.1 into the container | open |
+| Package v7.2 into the container (with `--time-limit`) | open |
 
-## 7. Plan for the final week (28 Nov - ~5 Dec)
+## 7. Plan for the final week (28 Nov - ~5 Dec; updated 29 Nov)
 
 Order chosen by expected gain on the *unseen* final, not on Pokhran.
 
 | Day | Work | Why |
 |---|---|---|
-| 1 | Round 5 results: Dahisar + Airbus (unseen region / camera / satellite), band choice, night proxy. Dense matcher (MINIMA-RoMa, tiny RoMa) probe on the 42 hard frames. | generalisation check; biggest remaining loss |
-| 2 | If the probe is good: dense matcher as the second look (top 1-3 candidates, only when nothing is accepted), run on Pokhran + Dahisar, map-half check. Record-only precision round (wider matches, pooled fits). | 420 + part of 639 points |
-| 3 | Jetson timing and memory (Orin Nano run, official harness on the x86 twin). Speed fixes where needed (fewer candidates at altitude, lighter matcher, TensorRT). | a frame past 30 s scores 0 |
-| 4 | Robustness fixes from round 5 (night: inverted second look or polarity-aware matching; bands; calibration constants off if the pose fit covers them on Dahisar). | night and new cameras in the final |
-| 5 | Package the final model into the container; test with the harness and on the Orin Nano; 100 x 100 km preparation timing. | the submission must run |
+| 1 (28 Nov, done) | Rounds 5, 5b, 6, 7: Dahisar + Airbus, bands, night proxy, RoMa probe, blur by shrink factor -> v7.2. | generalisation check |
+| 2 (29 Nov) | Round 8 (v7.2 on the real band maps) + v2-alone cap scored offline. Jetson timing request to the team. Start packaging v7.2 into the container. | wrong answers on new maps; the submission must run |
+| 3 | Jetson timing and memory (Orin Nano run, official harness on the x86 twin). Speed fixes where needed (fewer candidates at altitude, TensorRT). | a frame past 30 s scores 0 |
+| 4 | Record-only precision round (pose on wider matches, pooled fits); night proxy with v7.2. | 639 precision points; night |
+| 5 | Package the final model; test with the harness and on the Orin Nano; 100 x 100 km preparation timing. | the submission must run |
 | 6 | Freeze. One held-out run (new seeds) for the final figure; final report. | an honest number |

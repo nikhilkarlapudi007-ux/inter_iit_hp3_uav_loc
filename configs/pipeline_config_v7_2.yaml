@@ -1,0 +1,137 @@
+# =============================================================================
+# v7.2 (adopted 29 Nov 2026, round 7) = v7.1 + render_blur_ramp.
+#   Round 7 (Set A + B, 0 wrong): Dahisar 4492 -> 4602 (+110; map halves +46 / +64 / +46 / +64);
+#   Pokhran 3813 -> 3804 (-9: 4 frames < 175 m moving ~1 m across the 1-sigma line; halves -8 / -1 / -9 / 0).
+#   render_blur_ramp: [1.0, 2.0]  the 1 px render blur is scaled by how much the satellite is shrunk into
+#     the render (r = frame GSD / satellite level res): 0 at r <= 1 (enlarged render, low frames: nothing to
+#     smooth), full at r >= 2. Per image, follows the map resolution (Cartosat 0.28 m shifts it by itself).
+#   Why: Dahisar + Airbus (100-351 m) round 5: v7.1 4492 vs v6b 4558; the frames lost are < 150 m with far
+#   fewer inliers at the truth under the fixed blur.
+# =============================================================================
+# v7.1 (28 Nov 2026) = v7 + window indices up to 4650 m (round 4: +32, never loses on a map half).
+# v7 (27 Nov 2026, branch nikhil) = v6b + two satwarp changes, both per-image (no dataset constants):
+#   pose_answer: p05_in   position from a camera-pose fit of satwarp's inlier matches (tilt tied to the
+#                         metadata with a 0.5 deg prior) instead of the similarity fit, which trusts the
+#                         metadata pitch / roll (off by ~1 deg per frame on Pokhran)
+#   render_blur_px: 1.0   1 px Gaussian blur of the satellite render before SuperPoint
+# Pokhran, 500 frames (Set A + B, seed 7, H100): v6b 3296 -> v7 3781 / 5000 (75.6 %), 0 wrong; gains on
+# every unseen map half. Evidence: docs/POKHRAN_ANALYSIS.md sections 5-7.
+# =============================================================================
+# =============================================================================
+# v6b (docs/V6_EXPERIMENTS.md, step 4): v6a without the 2048 keypoints (noise-level on Set A / B, and the source of the
+# only new wrong answer on Set B).  v5b + three no-training changes, all behind keys that default to v5b:
+#   * hybrid.satwarp.dominant                   -> a fit failing only the rotation limit (<= 20 deg) counts when it has
+#                                                  >= 60 inliers and >= 4 x every geometry-OK fit elsewhere
+#   * hybrid.satwarp.rescue.variants            -> the rescue also re-verifies the first 5 list candidates with the
+#                                                  thermal image inverted and at upscale 1.5 (1024 keypoints), +2 s cap
+#   * hybrid.v2_end_margin_s: 1.5, v2_min_time_s: 2.5 -> v2's loop ends 1.5 s before the deadline and v2 keeps 2.5 s
+#                                                  (v5b overran by <= 0.3 s; v6a run 1 by <= 0.9 s)
+# ADOPTED 23 Nov 2026: Set A 2102 (v5b 2042), Set B 2048 (v5b 2038), 0 wrong, mean 10.8 / 11.3 s.
+# Held-out 500 (seeds 23-26, final figure only): 4024 / 5000 (v5b 3984), same 2 wrong as v5b, mean 11.1 s, max 24.8 s.
+# =============================================================================
+# pipeline_config_v5.yaml -- v4 + fine-stage fixes (docs/V5_EXPERIMENTS.md, docs/V5_RESULTS.md)
+# =============================================================================
+# Differences from pipeline_config_v4.yaml (everything else identical):
+#   * hybrid.lightglue_depth_confidence: -1  -> LightGlue early exit off (satwarp and the LightGlue tiles)
+#   * hybrid.lg_tile_source: verifier_order  -> LightGlue tiles ranked from the satwarp candidate order
+#   * hybrid.satwarp.rescue                  -> re-check the 3 strongest fits at 4 shifted centres when declined
+#   * LightGlue gate: refitted on Set A for these changes (set after step 6; until then the v3 gate)
+# v4 stays reproducible with configs/pipeline_config_v4.yaml (all v5 keys default to v4 behaviour).
+# =============================================================================
+online:
+  time_limit: false     # 29 Nov: false = no time limit (every stage runs to the end); true = the 30 s plan. Flag: --time-limit
+  mode: "hybrid"
+  reference_map: "dataset/reference/mosaic_1m.tif"
+
+  localizer:
+    search_radius_m: 5000.0
+    search_margin_m: 150.0
+    coarse_template_px: 280
+    coarse_min_res: 2.0
+    coarse_max_res: 40.0
+    coarse_yaw_offsets: [0.0]
+    coarse_yaw_offsets_low: [-4.0, 0.0, 4.0]   # yaw hypotheses below coarse_yaw_footprint_m (docs/RETRIEVAL_STUDY.md section 4).
+    coarse_yaw_footprint_m: 320.0    # = 200 m altitude with the dev camera (footprint 1.6 x alt); above 200 m the truth is
+                                     # already the top candidate and the hypotheses only cost time (v4 draft 1: +2.5 s, -1 frame)
+                                               # Set B any-rank recall 80.1 -> 88.2 % (13 of 32 lost frames recovered, none lost) for
+                                               # +1.7 s coarse; the 5-template grid -4..+4 in 2 deg steps recovers the same 13 at +3.8 s.
+                                               # Alternative [-6, -3, 0, 3, 6]: 17 recovered / 1 lost (90.1 %), +3.8 s; try it in the
+                                               # re-measurement if the hard frames (22-23 s with 3 templates) leave time.
+    coarse_alt_scales: [1.0]
+    n_coarse_peaks: 60
+    n_coarse_peaks_low: 300          # footprint < low_footprint_m: deeper list for the satwarp verifier
+    low_footprint_m: 600.0
+    coarse_n_orient: 9
+    fine_min_res: 1.0
+    fine_gsd_factor: 1.0
+    fine_search_m: 12.0
+    n_refine: 6
+    refine_search_m: 6.0
+    time_budget_s: 18.0
+    fine_yaw_offsets: [-4.0, -2.0, 0.0, 2.0, 4.0]
+    fine_alt_scales: [0.96, 1.0, 1.04]
+    n_orient: 9
+    max_fft_px: 3072
+    min_confidence: null
+    confidence_model: "weights/confidence_model_v3.json"      # = confidence_model.json + feature ranges (clamped)
+    camera_calibration: "weights/camera_calibration.json"
+
+  lg:
+    device: "auto"
+    weights: "weights/minima_lightglue.pth"
+    swin_weights: "weights/swin_tiny_patch4_window7_224.pth"
+    swin_batch_size: 64
+    n_tiles: 10
+    total_budget_s: 25.0
+    confidence_model: "weights/confidence_model_{coarse}_lg_v5.json"   # v5: refitted on Set A (scripts/fit_gates_v5.py)
+    min_confidence: null
+
+  hybrid:
+    alt_split_m: 200.0
+    order_low: ["satwarp", "lg", "v2"]
+    order_high: ["satwarp", "lg", "v2"]     # render-and-match verifier at every altitude
+    total_budget_s: 25.0
+    agree: true
+    v2_confidence_model: "weights/confidence_model_v3.json"
+    v2_alone_max_alt_m: 370.0               # compared with the *calibrated* altitude (x1.05), like the gate's
+                                            # log_alt feature; 370 = the dev range (raw 100-351 m). Above it
+                                            # v2 needs another branch to agree.
+    v2_end_margin_s: 1.5                    # v6 (Set A run 1 with 0.5: 7 frames at 25.2-25.9 s, v2 runs ~1.4 s past its loop)
+    v2_min_time_s: 2.5                      # v6 (v5b 1.5): the rescue / variant pass stops 2.5 s before the deadline
+    contradiction_min_inliers: 15           # satwarp fit elsewhere with >= 15 inliers vetoes v2 alone
+    lightglue_depth_confidence: -1          # v5: LightGlue early exit off (v4: library default 0.95)
+    lg_tile_source: "verifier_order"        # v5: LightGlue tiles from the satwarp candidate order (v4: nominal)
+    satwarp:
+      mosaic: "dataset/reference/mosaic_0p5m.tif"
+      pad: 1.5
+      upscale: 2.0
+      dominant: {max_rot_deg: 20.0, min_inliers: 60, ratio: 4.0}   # v6
+      pose_answer: p05_in                # v7: position from the camera-pose fit (src/geoloc/pose_refine.py)
+      render_blur_px: 1.0                # v7: 1 px blur of the satellite render
+      render_blur_ramp: [1.0, 2.0]       # v7.2 candidate: blur only where the render is shrunk
+      window_sides: [150, 210, 300, 420, 590, 830, 1170, 1650, 2330, 3300, 4650]   # v7.1: windows sized to high-altitude footprints
+      max_candidates: 40
+      max_candidates_low: 100            # Set A: no truth beyond rank 80 of the fused list (161 frames)
+      rerank_swin_w: 1.0                 # fallback when rerank_model is missing
+      # Set B recall@10/20/40/100: v3 order 52/60/70/79 %; cheap model 58/70/76/80 % at ~0.1 s per frame;
+      # rerank_model_v4.json with local_top 100 (1 m re-score, ~45 ms per peak) 68/73/77/80 % at ~5 s per frame
+      rerank_model: "weights/rerank_model_v4_cheap.json"
+      local_top: 0
+      window_every: 8                    # one Swin window per 8 candidate slots (was 2)
+      extra_desc:
+        - {tag: dinov2, model: vit_small_patch14_dinov2, weights: "weights/dinov2_vits14.pth", input_size: 224}
+      max_time_s: 12.0                   # v3: 14; the yaw hypotheses add ~2 s of coarse time at low altitude, so 12 keeps the
+                                         # LightGlue (>= 8 s) and v2 reserve (draft 1 lost 2 Set B frames to LightGlue no_time)
+      early_stop:                        # Set A: identical decisions, 40 % (low) / 71 % (high) fewer verifications
+        n_min: 10
+        min_inliers: 40
+        min_ratio: 1.5
+      nms_frac: 0.2
+      swin_k: 10
+      confidence_model: "weights/confidence_model_satwarp.json"
+      min_inliers: 25
+      min_ratio: 1.5
+      rescue: {top: 3, step_m: 4.0, max_time_s: 2.5, after: "lg",
+               # v6 variant pass (docs/V6_EXPERIMENTS.md step 2): first 5 list candidates, two other inputs
+               variant_top: 5, variant_max_time_s: 2.0,
+               variants: [{tag: inv, invert: true, keypoints: 1024}, {tag: up15, upscale: 1.5, keypoints: 1024}]}   # v5: re-check when declined (SatWarp.rescue); after: "lg" = after the LightGlue branch (step 7b)
