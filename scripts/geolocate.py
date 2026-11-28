@@ -77,6 +77,12 @@ def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, res
         for f_ in (fine, work_dir / "mosaic_0p5m.tif"):
             if f_.exists():
                 logger.info("Overviews of %s: %s", f_.name, build_overviews(f_, overview_factors))
+    # v7.4: the MIND pass (hybrid.mind_pass, teammate's v8) searches a 6-channel MIND cache at 2 m
+    if hybrid and (cfg.get("hybrid") or {}).get("mind_pass"):
+        mcache = work_dir / f"{mosaic.stem}_mind_2m_6.json"
+        if not mcache.exists():
+            logger.info("Building 2 m MIND cache (MIND pass)")
+            build_feature_cache(mosaic, res=2.0, n_orient=6, desc="mind")
     swin_k = int(((cfg.get("hybrid") or {}).get("satwarp") or {}).get("swin_k", 10)) if hybrid else 0
     if no_index:     # CPU-only stage (mosaics, overviews, CFOG caches); the window indices need a GPU
         logger.info("Skipping the window indices (--no-index). Wall-clock: %.1f s", time.time() - t0)

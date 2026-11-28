@@ -8,6 +8,7 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 | Date | Finding / update |
 |---|---|
+| 29 Nov | **Teammate's v8 merged** (`pipeline-v3` -> `nikhil`, merge was clean). v7.4 candidate = v7.3 + `hybrid.mind_pass` (settings unchanged, `configs/pipeline_config_v7_4_candidate.yaml`). `geolocate.py prepare` now builds the 2 m MIND cache when the config has the pass; `slurm/workers/build_mind_cache.sbatch` adds it to old maps (tested locally on the Dahisar map: same grid as the CFOG 2 m cache). Round 10 (`slurm/submit_round10.sh`) runs it on Pokhran + Dahisar. |
 | 29 Nov | **Method review (data from v7.2 / v7.3 runs)**, details in section 4a: (1) Pokhran precision loss is **not ours to fix**: the answer offset changes from flight leg to flight leg (+10-12 m East on East / South legs, +1-3 m on North / West legs, same 5 km patch), no common ground, drone or time-lag pattern; Dahisar gets 99 % of answers within 1 sigma (median 3.9 m) with the same code. Precision round dropped. (2) RoMa stays rejected even with geometry checks (fooled 13-46 vs 0). (3) Answering from coarse-search agreement is not safe (top peak right on only 51 % of unanswered frames). (4) The two untested final risks are **Jetson speed** and **hilly terrain** -> round 9 stress tests (`--clock-scale`, `--alt-scale` in `scripts/dev_benchmark.py`). (5) The metadata's `alt_takeoff_pt_dem` (take-off ground height) is unused: with a public DEM it gives height above ground per candidate. (6) Teammate's v8 (MIND pass below 200 m, +44 / 500 on the old dev set) is on `pipeline-v3`, not in v7.3. |
 | 29 Nov | **v7.3 adopted** (`configs/pipeline_config_v7_3.yaml`) = v7.2 + v2 alone only below 200 m (`v2_alone_max_alt_m` 370 -> 200, = `alt_split_m`). Scored offline on round 8 (the cap only changes the final decision): RGB+NIR 4730 / 1 wrong -> **4750 / 0**; RGB mean **4758 / 0** unchanged; Pokhran unchanged (v2 never answers alone there). Over every run so far it removes 2 wrong and 0 right answers. |
 | 29 Nov | **Round 8, v7.2 on the real Airbus band maps** (Dahisar, Set A + B, 30 s plan): RGB mean v7.1 4686 / 2 wrong -> **v7.2 4758 / 0 wrong** (+72); RGB + NIR 4744 / 1 -> 4730 / 1 (-14; the wrong one is v2 alone at 350 m). With v7.3, RGB mean (4758) and RGB + NIR (4750) are equal: **default for a multi-band raster stays the plain build (mean of bands 1-3)** - no band order to assume. One run was killed by the node and resumed. |
@@ -156,7 +157,7 @@ answering from coarse-search agreement (29 Nov); a precision round on Pokhran (i
 |---|---|
 | Round 9: Jetson-speed and terrain stress tests of v7.3 | prepared (`slurm/submit_round9.sh`) |
 | Height above ground per candidate (`alt_takeoff_pt_dem` + GLO-30) | after round 9 |
-| Merge teammate's MIND pass (v8) into v7.3 | open |
+| Teammate's MIND pass (v8) on v7.3 = v7.4 candidate | merged; round 10 prepared (`slurm/submit_round10.sh`) |
 | Jetson timing (Orin Nano), official harness on the x86 twin | team |
 | Jetson timing of v7.3 (Orin Nano, **no time limit**, to see the real time per frame) | team (Yasir) |
 | Package v7.3 into the container (with `--time-limit`) | open |
