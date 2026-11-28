@@ -8,6 +8,7 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 | Date | Finding / update |
 |---|---|
+| 29 Nov | **Method review (data from v7.2 / v7.3 runs)**, details in section 4a: (1) Pokhran precision loss is **not ours to fix**: the answer offset changes from flight leg to flight leg (+10-12 m East on East / South legs, +1-3 m on North / West legs, same 5 km patch), no common ground, drone or time-lag pattern; Dahisar gets 99 % of answers within 1 sigma (median 3.9 m) with the same code. Precision round dropped. (2) RoMa stays rejected even with geometry checks (fooled 13-46 vs 0). (3) Answering from coarse-search agreement is not safe (top peak right on only 51 % of unanswered frames). (4) The two untested final risks are **Jetson speed** and **hilly terrain** -> round 9 stress tests (`--clock-scale`, `--alt-scale` in `scripts/dev_benchmark.py`). (5) The metadata's `alt_takeoff_pt_dem` (take-off ground height) is unused: with a public DEM it gives height above ground per candidate. (6) Teammate's v8 (MIND pass below 200 m, +44 / 500 on the old dev set) is on `pipeline-v3`, not in v7.3. |
 | 29 Nov | **v7.3 adopted** (`configs/pipeline_config_v7_3.yaml`) = v7.2 + v2 alone only below 200 m (`v2_alone_max_alt_m` 370 -> 200, = `alt_split_m`). Scored offline on round 8 (the cap only changes the final decision): RGB+NIR 4730 / 1 wrong -> **4750 / 0**; RGB mean **4758 / 0** unchanged; Pokhran unchanged (v2 never answers alone there). Over every run so far it removes 2 wrong and 0 right answers. |
 | 29 Nov | **Round 8, v7.2 on the real Airbus band maps** (Dahisar, Set A + B, 30 s plan): RGB mean v7.1 4686 / 2 wrong -> **v7.2 4758 / 0 wrong** (+72); RGB + NIR 4744 / 1 -> 4730 / 1 (-14; the wrong one is v2 alone at 350 m). With v7.3, RGB mean (4758) and RGB + NIR (4750) are equal: **default for a multi-band raster stays the plain build (mean of bands 1-3)** - no band order to assume. One run was killed by the node and resumed. |
 | 29 Nov | **No-time-limit smoke test** (6 Pokhran frames, v7.2): limit on and off both run cleanly, same answers (52 / 60); every frame was accepted early, so the limit never mattered there. |
@@ -128,18 +129,34 @@ Verdicts from the data, and what we would change, from biggest expected gain to 
 6. **100 x 100 km map**: ~65 GB, ~6.5 h preparation on the HPC; caches are memory-mapped, so RAM is not the
    limit, but the 10-minute start-up and the dropped page cache need a check.
 
+## 4a. Method review, 29 Nov: what to change, ranked by expected effect on the final
+
+| # | Item | Evidence | Action |
+|---|---|---|---|
+| 1 | **Jetson speed** (biggest unknown) | H100 mean 3.0 s; RTX 3050 laptop ~3x slower (teammate: v6b mean 10.8 s, p95 24.4 s); Orin NX at 15 W likely slower again. Slow hardware = budgets run out = fewer candidates checked. | Round 9: `--clock-scale 6 / 12`. Then speed work where the time goes (TensorRT / fp16 SuperPoint + LightGlue, fewer keypoints or candidates at altitude), and Yasir's real Orin Nano numbers (no time limit). |
+| 2 | **Hilly terrain** | Altitude is above take-off; the render scale uses it. A hill of 15 % of the altitude puts the scale near the matcher's 0.80-1.25 limit. Pokhran and Dahisar are flat. | Round 9: `--alt-scale 0.85 / 1.15`. Fix: height above ground per candidate from `alt_takeoff_pt_dem` + Copernicus GLO-30 (public, declared). |
+| 3 | **Final map product** | PS: Airbus 6-band, "not orthorectified". The Airbus sample we have is map-projected (UTM, 0.3 m, no RPCs): our builder reads it as is. | Ask the organisers which product (processing level, RPCs, band order). Fallback ready: if RPCs come, orthorectify with GLO-30 during preparation. |
+| 4 | **Submission container** | `deploy/` still holds the midterm pipeline. | Package v7.3 with `--time-limit`; official harness on the x86 twin. |
+| 5 | **One team pipeline** | `nikhil` (v7.3) and `pipeline-v3` (v8 = v6b + MIND pass) have split, both edit `lg_localizer.py` / `satwarp.py`. | Merge the MIND pass into v7.3 behind its config key; check on Pokhran + Dahisar. |
+| 6 | Hard frames above 1000 m (MATCH_FAIL 370 + declined 100 on Pokhran) | SuperPoint + MINIMA-LightGlue is the best matcher we measured (RoMa, LoFTR, XoFTR worse); coarse-only answers unsafe. | Only a matcher trained on thermal-render pairs (Pokhran + Dahisar truth, held-out map blocks, polarity augmentation for night) could move it. Stretch goal if time remains. |
+| 7 | Night | Inverted proxy: 71.2 % vs 76.3 %, 0 wrong. | Night proxy with v7.3 once; polarity augmentation if a matcher is trained (item 6). |
+| - | ~~Precision round~~ | Pokhran offsets are per flight leg (truth / GPS), Dahisar 99 % within 1 sigma. | dropped |
+
 ## 5. Measured dead ends (do not retry blindly)
 
 v2 answering alone at altitude; thermal inversion as a main input; plain normalisation; render blur 2-3 px;
 3x upscale + 2 px blur; 3x upscale as the main setting (fails the map-half check); LightGlue tile branch on
-Pokhran; Dahisar calibration constants on Pokhran; MINIMA-RoMa with our accept rule (round 6); no render blur at all
+Pokhran; Dahisar calibration constants on Pokhran; MINIMA-RoMa with our accept rule (round 6) and with geometry checks (29 Nov);
+answering from coarse-search agreement (29 Nov); a precision round on Pokhran (its offsets are per flight leg); no render blur at all
 (round 7: Pokhran -177); NIR band alone (round 5b: 3 wrong).
 
 ## 6. Pending
 
 | Item | Status |
 |---|---|
-| Pose on wider matches / pooled fits / dense refinement | record-only round, to build |
+| Round 9: Jetson-speed and terrain stress tests of v7.3 | prepared (`slurm/submit_round9.sh`) |
+| Height above ground per candidate (`alt_takeoff_pt_dem` + GLO-30) | after round 9 |
+| Merge teammate's MIND pass (v8) into v7.3 | open |
 | Jetson timing (Orin Nano), official harness on the x86 twin | team |
 | Jetson timing of v7.3 (Orin Nano, **no time limit**, to see the real time per frame) | team (Yasir) |
 | Package v7.3 into the container (with `--time-limit`) | open |

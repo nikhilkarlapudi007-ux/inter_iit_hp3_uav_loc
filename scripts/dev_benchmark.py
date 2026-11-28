@@ -30,6 +30,23 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+
+def _install_clock_scale(argv) -> float:
+    """Stress test (29 Nov): --clock-scale K makes the pipeline's clock run K x faster than real time, so every
+    deadline and budget behaves as on hardware K x slower than this one (e.g. the Jetson). It must be installed
+    before the pipeline modules import ``perf_counter``. Reported frame times are the emulated times."""
+    if "--clock-scale" not in argv:
+        return 1.0
+    k = float(argv[argv.index("--clock-scale") + 1])
+    if k != 1.0:
+        real = time.perf_counter
+        t_ref = real()
+        time.perf_counter = lambda: t_ref + k * (real() - t_ref)
+    return k
+
+
+_CLOCK_SCALE = _install_clock_scale(sys.argv)
+
 from src.pipeline import OnlinePipeline  # noqa: E402
 from src.scoring import points_for, sigma_for, geodesic_m  # noqa: E402
 
@@ -168,6 +185,10 @@ def main() -> int:
                     help="night proxy: every thermal frame brightness-inverted (max + min - value) before the run")
     ap.add_argument("--preflight-only", action="store_true",
                     help="resolve the config (map switch, --set), check that every file it needs exists, and exit")
+    ap.add_argument("--clock-scale", type=float, default=1.0,
+                    help="stress test: emulate hardware this many times slower (deadlines hit K x sooner; times reported x K)")
+    ap.add_argument("--alt-scale", type=float, default=1.0,
+                    help="stress test: the pipeline sees altitude x this (terrain above / below take-off); scoring uses the true altitude")
     ap.add_argument("--time-limit", action="store_true",
                     help="turn the 30 s plan on (online.time_limit: true); default: the config's setting "
                          "(missing = no time limit)")
@@ -267,6 +288,8 @@ def main() -> int:
         meta = {k: v for k, v in r._asdict().items()
                 if "gtruth" not in k and k not in ("lat_sc", "lon_sc", args.gt_lat_col, args.gt_lon_col)}
         meta.update(lat=lat_sc, lon=lon_sc)
+        if args.alt_scale != 1.0:
+            meta["alt"] = float(meta["alt"]) * args.alt_scale
         t0 = time.perf_counter()
         try:
             res = pipe.run(args.images_dir / r.filename, meta, return_diag=True)
