@@ -164,6 +164,8 @@ def main() -> int:
                     help="write one JSON per frame with the full stage-by-stage diagnostics")
     ap.add_argument("--gt-lat-col", default="lat_gtruth", help="truth latitude column in the metadata CSV")
     ap.add_argument("--gt-lon-col", default="lon_gtruth", help="truth longitude column in the metadata CSV")
+    ap.add_argument("--invert-thermal", action="store_true",
+                    help="night proxy: every thermal frame brightness-inverted (max + min - value) before the run")
     ap.add_argument("--preflight-only", action="store_true",
                     help="resolve the config (map switch, --set), check that every file it needs exists, and exit")
     ap.add_argument("--resume", action="store_true",
@@ -177,6 +179,18 @@ def main() -> int:
             raise SystemExit(f"truth column {col!r} not in {args.metadata}: {list(df.columns)}")
         if col != want:
             df[want] = df[col]
+    if args.invert_thermal:
+        # night proxy: hot / cold swap.  Inverted copies of the frames, same names, next to the results
+        inv_dir = args.out.parent / "inverted_images"
+        inv_dir.mkdir(parents=True, exist_ok=True)
+        for fn in df.filename:
+            raw = cv2.imread(str(args.images_dir / fn), cv2.IMREAD_UNCHANGED)
+            if raw is None:
+                continue
+            inv = (int(raw.max()) + int(raw.min()) - raw.astype(np.int64)).astype(raw.dtype)
+            cv2.imwrite(str(inv_dir / fn), inv)
+        print(f"night proxy: {len(df)} inverted frames in {inv_dir}", flush=True)
+        args.images_dir = inv_dir
     df = df.iloc[args.start::args.every]   # --max-alt is applied per row below (same frames and offsets as full runs)
     if args.limit:
         df = df.head(args.limit)

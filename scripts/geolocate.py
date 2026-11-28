@@ -45,7 +45,7 @@ logger = logging.getLogger("geolocate")
 # ---------------------------------------------------------------------------
 def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, resolution: float = 1.0,
             feat_res: float = 2.0, n_orient: int = 9, feat_res_extra=(4.0, 8.0, 16.0),
-            overview_factors=(2, 4, 8, 16, 32), no_index: bool = False) -> Path:
+            overview_factors=(2, 4, 8, 16, 32), no_index: bool = False, bands=None) -> Path:
     from scripts.build_reference import find_rasters
     from src.geoloc.refmap import build_feature_cache, build_mosaic, build_overviews
 
@@ -57,7 +57,7 @@ def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, res
         if not rasters:
             raise SystemExit(f"no georeferenced rasters under {reference_dir}")
         logger.info("Building mosaic from %d raster(s)", len(rasters))
-        build_mosaic(rasters, mosaic, resolution=resolution)
+        build_mosaic(rasters, mosaic, resolution=resolution, bands=bands)
     # internal overview pyramid: coarse reads (descriptor caches > 1 m, high-altitude renders) are cheap
     logger.info("Overviews of %s: %s", mosaic.name, build_overviews(mosaic, overview_factors))
     # descriptor caches at the coarse-search resolution and its multiples: the coarse search snaps to
@@ -73,7 +73,7 @@ def prepare(reference_dir: Path, work_dir: Path, config: Path | None = None, res
         fine = work_dir / "mosaic_0.5m.tif"
         if not fine.exists() and not (work_dir / "mosaic_0p5m.tif").exists():
             logger.info("Building 0.5 m mosaic (satwarp)")
-            build_mosaic(find_rasters(reference_dir), fine, resolution=0.5)
+            build_mosaic(find_rasters(reference_dir), fine, resolution=0.5, bands=bands)
         for f_ in (fine, work_dir / "mosaic_0p5m.tif"):
             if f_.exists():
                 logger.info("Overviews of %s: %s", f_.name, build_overviews(f_, overview_factors))
@@ -234,6 +234,8 @@ def main() -> int:
     p.add_argument("--reference-dir", type=Path, required=True)
     p.add_argument("--work-dir", type=Path, default=Path("artefacts"))
     p.add_argument("--config", type=Path, default=_ROOT / "configs" / "pipeline_config.yaml")
+    p.add_argument("--bands", default=None,
+                   help="comma-separated 1-based bands to average (default: 1-3 for multi-band rasters)")
     p.add_argument("--no-index", action="store_true",
                    help="build only the CPU artefacts (mosaics, overviews, caches); a later run adds the indices")
     r = sub.add_parser("run")
@@ -246,7 +248,8 @@ def main() -> int:
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
     if args.cmd == "prepare":
-        prepare(args.reference_dir, args.work_dir, args.config, no_index=args.no_index)
+        bands = [int(b) for b in args.bands.split(",")] if args.bands else None
+        prepare(args.reference_dir, args.work_dir, args.config, no_index=args.no_index, bands=bands)
         return 0
     return run(args.reference_dir, args.input_dir, args.output, args.work_dir, args.config, args.timeout)
 

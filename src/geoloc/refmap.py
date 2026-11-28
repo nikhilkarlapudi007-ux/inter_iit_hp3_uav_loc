@@ -39,12 +39,15 @@ def build_mosaic(
     dst_epsg: Optional[int] = None,
     band: Optional[int] = None,
     block_px: int = 4096,
+    bands: Optional[Sequence[int]] = None,
 ) -> Path:
     """
     Build the uint8 reference mosaic from one or more satellite rasters.
 
     ``band``: 1-based band to use.  ``None`` -> mean of the visible bands
     (all bands if <= 3, else bands 1-3) which approximates a panchromatic image.
+    ``bands``: explicit 1-based bands to average (e.g. [4] = near-infrared of an Airbus Pleiades Neo product,
+    whose order is R, G, B, NIR, red edge, deep blue); bands beyond a raster's count are skipped.
     """
     import rasterio
     from rasterio.enums import Resampling
@@ -80,7 +83,15 @@ def build_mosaic(
     acc[:] = np.nan
     for r in rasters:
         with rasterio.open(r) as s:
-            bands = [band] if band else list(range(1, min(3, s.count) + 1))
+            if bands:
+                use = [int(b) for b in bands if 1 <= int(b) <= s.count]
+            elif band:
+                use = [band]
+            else:
+                use = list(range(1, min(3, s.count) + 1))
+            if not use:
+                raise ValueError(f"{r}: none of bands {bands} exist (raster has {s.count})")
+            logger.info("Mosaic: %s bands %s of %d", Path(r).name, use, s.count)
             nod = s.nodata if s.nodata is not None else 0
             for y0 in range(0, H, block_px):
                 for x0 in range(0, W, block_px):
@@ -96,7 +107,7 @@ def build_mosaic(
                         continue
                     accum = np.zeros((h, w), np.float32)
                     valid = np.ones((h, w), bool)
-                    for bi in bands:
+                    for bi in use:
                         dst = np.zeros((h, w), np.float32)
                         reproject(
                             source=rasterio.band(s, bi), destination=dst,
@@ -106,7 +117,7 @@ def build_mosaic(
                         )
                         valid &= dst > 0
                         accum += dst
-                    accum /= len(bands)
+                    accum /= len(use)
                     view = acc[y0:y0 + h, x0:x0 + w]
                     fill = valid & np.isnan(view)
                     view[fill] = accum[fill]

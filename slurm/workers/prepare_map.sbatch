@@ -17,7 +17,7 @@ OUT=$HP3/maps/$NAME
 mkdir -p "$OUT"
 echo "rasters found under $RAW:"; find "$RAW" -type f \( -iname '*.tif' -o -iname '*.tiff' -o -iname '*.jp2' \) -exec ls -lh {} \;
 T0=$(date +%s)
-python scripts/geolocate.py prepare --reference-dir "$RAW" --work-dir "$OUT" --config configs/pipeline_config_v6b.yaml
+python scripts/geolocate.py prepare --reference-dir "$RAW" --work-dir "$OUT" --config configs/pipeline_config_v6b.yaml ${BANDS:+--bands $BANDS}
 echo "prepare took $(( ($(date +%s) - T0) / 60 )) min"
 echo "--- built:"; ls -lh "$OUT"
 echo "PREPARE FINISHED"

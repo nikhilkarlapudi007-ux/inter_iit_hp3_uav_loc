@@ -22,7 +22,7 @@ echo "--- unit tests (CPU) ---"
 CUDA_VISIBLE_DEVICES="" python -m pytest -q tests 2>&1 | tail -3 || true
 echo "rasters under $RAW:"; find "$RAW" -type f -iname '*.tif' -exec ls -lh {} \;
 T0=$(date +%s)
-python scripts/geolocate.py prepare --reference-dir "$RAW" --work-dir "$OUT" --config configs/pipeline_config_v6b.yaml --no-index
+python scripts/geolocate.py prepare --reference-dir "$RAW" --work-dir "$OUT" --config configs/pipeline_config_v6b.yaml ${BANDS:+--bands $BANDS} --no-index
 echo "CPU prepare took $(( ($(date +%s) - T0) / 60 )) min"
 ls -lh "$OUT"
 echo "PREPARE_CPU FINISHED"
