@@ -70,8 +70,10 @@ def _load_roma(weights: str, device: str, coarse_res: int = 560, upsample: bool 
     sd = sd.get("state_dict", sd)
     dsd = torch.load(dino, map_location="cpu", weights_only=False)
     amp = torch.float16 if str(device).startswith("cuda") else torch.float32
+    # use_custom_corr=False: romatch defaults to a compiled CUDA extension (`local_corr`) on Linux, which is
+    # not in our offline env (round 6 job failed on it). The pure-torch path is what the laptop test used.
     return roma_outdoor(device, weights=sd, dinov2_weights=dsd, coarse_res=coarse_res, upsample_preds=upsample,
-                        amp_dtype=amp)
+                        amp_dtype=amp, use_custom_corr=False)
 
 
 def _load_loftr(weights: str):
