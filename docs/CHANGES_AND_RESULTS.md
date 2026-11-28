@@ -8,8 +8,13 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 | Date | Finding / update |
 |---|---|
+| 28 Nov | **Local blur probe** (laptop CPU, Airbus RGB map, 43 Dahisar frames: the 27 where v6b and v7.1 disagree + 16 others, inliers at the truth and at decoys): at shrink 1.2-1.7 (120-150 m) median inliers at the truth: no blur 22, 1 px blur **10**, ramp **26**; above 2x (270-300 m) ramp = blur. Accept rule (>= 25 and >= 1.5x best decoy) passes: disagreeing frames 6 / 6 / **8**, others 16 / 14 / 15. Per frame the effect is noisy (blur helps some low frames, hurts others), so the HPC run decides. |
+| 28 Nov | **Round 7 prepared** (`slurm/submit_round7.sh`): v7.1 without blur, and the v7.2 candidate (`configs/pipeline_config_v7_2_candidate.yaml`, `render_blur_ramp: [1, 2]`: the 1 px blur scaled by how much the satellite is shrunk into the render, r = frame GSD / map level res; 0 for an enlarged render, full from 2x). Per image and follows the map resolution, no dataset constant. Dahisar + Pokhran, Set A + B. |
+| 28 Nov | **Round 5, Dahisar + Airbus RGB: v7.1 loses to v6b** (all frames 100-351 m): v6b 2260 + 2298 = **4558**, v7.1 2242 + 2250 = **4492 (-66)**, 0 wrong in both. The changed frames are almost all < 150 m; at the true place satwarp finds far fewer inliers under the 1 px render blur (e.g. 36 -> 13, 51 -> 11, 54 -> 12) with the same candidate list. Cause: a frame at 100-150 m has GSD ~0.5-0.8 m, (Dahisar fx = 200: 0.52 m at 100 m, 0.79 m at 150 m), so the render is about the map's own resolution or enlarged and the blur only removes real detail. Pokhran gained from the blur at altitude, where the render is shrunk 2-4x. -> round 7. |
+| 28 Nov | **Round 5, bands (partial)**: v7.1 on NIR (band 4) Set B 2174 vs RGB 2250; RGB+NIR Set A 2242 = RGB. RGB stays the default so far; NIR Set A and RGB+NIR Set B rerun. |
+| 28 Nov | **Night proxy, both sets** (Pokhran, inverted thermal, v7.1): **3561 / 5000 (71.2 %) vs 3813 (76.3 %)**, 0 wrong. 0-300 m 83.0 vs 85.9, 300-1000 m 79.5 vs 83.5, 1000-2000 m 61.2 vs 70.5, >= 2000 m 29.1 vs 26.9. Most of the loss is precision (1 sigma answers 261 vs 297) and 8 more matcher failures. A full polarity flip costs ~5 points of score: robust enough, no urgent fix. |
+| 28 Nov | **HPC note**: when one of our jobs ends on a node, our other jobs on the same node are killed (signal 9; seen on gpu01 twice, and for another user). A rerun with the same RUN_ID resumes from `bench.partial.jsonl`. RoMa probe failed because `romatch` uses a compiled CUDA add-on on Linux; fixed (`use_custom_corr=False`, the pure-torch path the laptop test used). |
 | 28 Nov | **Dense matcher (MINIMA-RoMa) works locally** (real Dahisar frames, Airbus map): 267 / 165 inliers at the true place vs 191 / 143 for SuperPoint + LightGlue, but 31-38 at a wrong place 900 m away (SuperPoint: 0). Needs its own, stricter accept rule. Round 6 probes it on all 367 Pokhran frames >= 600 m against decoys. |
-| 28 Nov | **Night proxy, Set A** (Pokhran, every thermal frame brightness-inverted, v7.1): 1784 / 2500 (71.4 %) vs 1888 (75.5 %) normal: a full polarity flip costs ~4 points of score. Set B pending. |
 | 28 Nov | **Round 5 submitted**: v7.1 on Dahisar frames with the Airbus Pleiades Neo 6-band image (unseen region, camera and satellite type; all 500 Dahisar frames lie inside it), three band choices, and a night proxy (Pokhran with brightness-inverted thermal frames). |
 | 28 Nov | **Spec check**: `team_kit/interface/SPEC.md` (which overrides the PS PDF) says the final map is Cartosat-3 panchromatic 0.28 m, like Pokhran (tentative). The PS PDF says Airbus 6-band. We hedge for both. |
 | 28 Nov | **Band handling risk**: for multi-band rasters the map builder averages bands 1-3 (R, G, B for Airbus). The files carry no band names; RGB and NIR correlate only 0.57. Added `--bands`. |
@@ -39,7 +44,8 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 | 1 px blur of the satellite render (`render_blur_px: 1.0`) | the render is sharper than the thermal frame; probe: most accepted, fewest decoys | round 3, map halves +20 to +123 | **+143**, 10 more answers, faster |
 | Window indices up to 4.65 km (`window_sides`) | windows stopped at 590 m while a 3 km frame sees 4.8 km | round 4, map halves 0 / +32, never negative | **+32**, 3 more answers |
 | Second-look variants configurable (`rescue.variants` take `blur`, `src`) | the existing inputs measured poorly in the probe | round 4: alternatives mixed | infrastructure only |
-| `--bands` for the map builder | multi-band order is not in the files | round 5 | pending |
+| `--bands` for the map builder | multi-band order is not in the files | round 5: NIR worse than RGB on Set B, RGB+NIR = RGB on Set A | RGB default (2 runs pending) |
+| Render blur scaled by the shrink factor (`render_blur_ramp`) | fixed 1 px blur loses Dahisar frames < 150 m (round 5: v7.1 -66 vs v6b) | round 7 | pending |
 | 3x SuperPoint upscale as the main setting | probe recovered 12 hard frames | round 3: +75 total but **-42 / -36 on two unseen map halves** | **rejected** |
 
 ### 3.2 Tools and infrastructure
@@ -84,8 +90,8 @@ Verdicts from the data, and what we would change, from biggest expected gain to 
    Needs: the Orin Nano run (team) and the official harness on the x86 twin (midterm feedback 1). Then
    profile: SuperPoint at 2x upscale and LightGlue per candidate are the likely costs (TensorRT, fewer
    candidates at high altitude).
-2. **Night.** Matchers are trained on day polarity; CFOG is polarity-blind. Round 5 measures a
-   brightness-inverted proxy.
+2. **Night.** Matchers are trained on day polarity; CFOG is polarity-blind. Round 5 proxy (all frames
+   inverted): 71.2 % vs 76.3 %, 0 wrong: a moderate loss, mostly precision.
 3. **Reference type and bands** (Cartosat PAN per SPEC, Airbus 6-band per PS): round 5 tests Airbus bands.
 4. **Hilly terrain / not-orthorectified imagery**: altitude is above take-off; Pokhran is flat. A public DEM
    (declared) would give height above ground and could orthorectify RPC imagery during preparation.
@@ -103,8 +109,9 @@ Pokhran; Dahisar calibration constants on Pokhran.
 
 | Item | Status |
 |---|---|
-| Round 5: Dahisar + Airbus bands, night proxy | submitted (`slurm/submit_round5.sh`) |
-| Dense matcher (RoMa / MINIMA-RoMa) probe on the 42 hard frames | needs the weights downloaded (laptop) |
+| Round 5: Dahisar + Airbus bands, night proxy | night done; Dahisar NIR A / RGB+NIR B rerun (killed by the node) |
+| Round 6: MINIMA-RoMa probe | resubmitted after the `local_corr` fix |
+| Round 7: blur by shrink factor (v7.2 candidate) | prepared (`slurm/submit_round7.sh`) |
 | Pose on wider matches / pooled fits / dense refinement | record-only round, to build |
 | Jetson timing (Orin Nano), official harness on the x86 twin | team |
 | Package v7.1 into the container | open |

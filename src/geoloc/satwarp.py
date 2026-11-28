@@ -67,7 +67,7 @@ class SatWarp:
                  min_matches: int = 6, early_stop: Optional[Dict[str, Any]] = None,
                  max_keypoints: Optional[int] = None, dominant: Optional[Dict[str, Any]] = None,
                  pose_record: bool = False, render_blur_px: float = 0.0, src_px_per_px: float = 2.0,
-                 pose_variants=None) -> None:
+                 pose_variants=None, render_blur_ramp=None) -> None:
         import rasterio
         self.ds = rasterio.open(mosaic_path)
         self.res = abs(self.ds.transform.a)
@@ -98,6 +98,11 @@ class SatWarp:
             from src.geoloc.pose_refine import warm_up
             warm_up()
         self.render_blur_px = float(render_blur_px)
+        # v7.2 candidate (round 7): scale the render blur by how much the satellite is shrunk into the
+        # render, r = frame GSD / satellite level res (source px per render px). Blur = 0 at r <= lo,
+        # full at r >= hi, linear between. An enlarged render (low frame, r < 1) has no extra detail to
+        # remove. None = constant blur (v7.1).
+        self.render_blur_ramp = tuple(float(v) for v in render_blur_ramp) if render_blur_ramp else None
         self.src_px_per_px = float(src_px_per_px)
         self._pose_ctx = None
 
@@ -215,8 +220,12 @@ class SatWarp:
         if rmask.mean() < 0.3:
             return None
         render[~rmask] = int(render[rmask].mean())
-        if self.render_blur_px > 0:
-            render = cv2.GaussianBlur(render, (0, 0), self.render_blur_px)
+        sigma = self.render_blur_px
+        if sigma > 0 and self.render_blur_ramp is not None:
+            lo, hi = self.render_blur_ramp
+            sigma *= min(max((ratio - lo) / max(hi - lo, 1e-6), 0.0), 1.0)
+        if sigma > 0.05:
+            render = cv2.GaussianBlur(render, (0, 0), sigma)
         return render, rmask
 
     def verify(self, q, cx: float, cy: float) -> Dict[str, Any]:

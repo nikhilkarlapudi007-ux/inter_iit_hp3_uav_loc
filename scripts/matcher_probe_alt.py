@@ -51,8 +51,10 @@ VARIANTS = {
     # dense, detector-free matcher (src/geoloc/dense_match.py: MINIMA-RoMa) instead of SuperPoint + LightGlue
     "roma": dict(dense="minima_roma"),
     "roma_blur1": dict(dense="minima_roma", render_blur_px=1.0),
+    # round 7: 1 px blur scaled by the satellite shrink factor (0 when the render is enlarged, full at >= 2x)
+    "blur1_ramp": dict(render_blur_px=1.0, render_blur_ramp=(1.0, 2.0)),
 }
-BASE_ATTRS = dict(render_blur_px=0.0, src_px_per_px=2.0, thermal_prep="kit")
+BASE_ATTRS = dict(render_blur_px=0.0, src_px_per_px=2.0, thermal_prep="kit", render_blur_ramp=None)
 
 
 def report(path: Path, min_inl: int = 25, min_ratio: float = 1.5) -> int:
@@ -118,6 +120,7 @@ def main() -> int:
     ap.add_argument("--min-alt", type=float, default=600.0, help="probe every frame at or above this altitude ...")
     ap.add_argument("--low-sample", type=int, default=60, help="... plus this many frames below it (seeded sample)")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--frames", type=Path, default=None, help="text file with one filename per line: probe only these")
     ap.add_argument("--variants", nargs="*", default=list(VARIANTS))
     ap.add_argument("--device", default="auto")
     ap.add_argument("--out", type=Path, default=Path("dump/matcher_probe_alt.csv"))
@@ -171,6 +174,9 @@ def main() -> int:
     lo = md[md.alt < a.min_alt]
     lo = lo.sample(min(a.low_sample, len(lo)), random_state=7)
     sel = pd.concat([hi, lo]).sort_values("alt")
+    if a.frames:
+        keep = {l.strip() for l in a.frames.read_text().splitlines() if l.strip()}
+        sel = md[md.filename.isin(keep)].sort_values("alt")
     if a.limit:
         sel = sel.iloc[np.linspace(0, len(sel) - 1, min(a.limit, len(sel))).astype(int)]
     print(f"{len(sel)} frames x {len(a.variants)} variants", flush=True)

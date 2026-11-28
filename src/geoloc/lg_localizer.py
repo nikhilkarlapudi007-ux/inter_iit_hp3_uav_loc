@@ -165,6 +165,7 @@ class LGLocalizer:
                                    pose_variants=None if s.get("pose_record") else
                                    ([s["pose_answer"]] if s.get("pose_answer") else None),
                                    render_blur_px=float(s.get("render_blur_px") or 0.0),
+                                   render_blur_ramp=s.get("render_blur_ramp"),   # v7.2 candidate
                                    src_px_per_px=float(s.get("src_px_per_px") or 2.0))
             self.sw_gate, self.sw_threshold = _load_gate(s.get("confidence_model"))
             # v5: LightGlue adaptive early exit (library default depth_confidence 0.95; -1 = off).  The
