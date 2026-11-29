@@ -8,6 +8,7 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 | Date | Finding / update |
 |---|---|
+| 29 Nov | **v7.7 adopted** (`configs/pipeline_config_v7_7.yaml`, = v7.7b): v7.6 + per-image polarity check (top 2 candidates both ways, only with >= 8 s left). At Jetson Nano speed (clock x4.5, 30 s plan): day Set A **1891** (v7.6 1875), Set B **1913**; night Set A **1686** (v7.6 **1611**, +75); 0 wrong; the only frame > 30 s in each run is its first (warm-up). Day at Jetson speed: 3804 / 5000 (76.1 %) vs 3857 on the H100. |
 | 29 Nov | **Jetson-speed score of the submission** (validated emulator: `--clock-scale 4.5`, 30 s plan on, Pokhran Set A): **v7.6 1875** (H100 1923, -2.5 %), **v7.7b 1891**, 0 wrong; only frame > 30 s is the first one (warm-up, 56 s; the container warms up before READY). Speed is no longer a major risk on the Nano, and the final NX is faster. v7.7b gains even by day at Jetson speed (+16) and at night (Set B +37) -> provisional v7.7; Set B day + night A at Jetson speed running. |
 | 29 Nov | **First Jetson run** (team, Orin Nano 8 GB, 15 W, v7.6, no time limit, 50 Pokhran frames every 10th): score 363 / 500, 0 wrong; mean 17.1 s, median 12.5 s, p95 36.5 s, 9 frames > 30 s; peak RAM **4.2 / 7.6 GB**; VDD_IN mean 8.0 W. Same 50 frames on the H100: 364, mean 4.1 s -> **the Nano is ~4.5x slower**. **The slow-clock emulator is validated**: H100 with `--clock-scale 4.5` gives 364, mean 17.0 s, median 13.0 s, p95 36.4 s, 8 frames > 30 s, the same per-band times (0-300 m 20.9 vs 20.1 s, >= 2000 m 28.1 vs 27.8 s). The final Orin NX 16 GB should be faster than the Nano. The "BEV exceeds 4M pixels" messages are the kit LightGlue branch's size guard at high altitude (also on the H100, ~33 per 250 frames; that branch never answers on Pokhran). |
 | 29 Nov | **v7.7b** (polarity check only with >= 8 s left, top 2): night Set B **1809** (v7.6 1772), 6x clock Set A **1829** (v7.6 1852; v7.7 1699). Decision at the real Jetson speed (clock x4.5, 30 s plan) running. |
@@ -66,7 +67,8 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 | v7.2 (+ blur by shrink factor) | 3804 | 76.1 % | 45.6 | 85.1 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.0 |
 | v7.3 (+ v2 alone < 200 m) | 3804 | 76.1 % | 45.6 | 85.1 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.0 |
 | v7.5 (+ multi-scale coarse, v2 safety) | 3823 | 76.5 % | 45.9 | 85.0 | 85.0 | 69.6 | 28.1 | 446 | 0 | 3.7 |
-| **v7.6 (+ lcn second look)** | **3857** | **77.1 %** | **46.3** | 85.0 | 85.0 | 70.2 | 35.6 | 452 | 0 | 3.6 |
+| v7.6 (+ lcn second look) | 3857 | 77.1 % | 46.3 | 85.0 | 85.0 | 70.2 | 35.6 | 452 | 0 | 3.6 |
+| **v7.7 (+ polarity check)** | **3857** (H100, = v7.6 by day) / **3804 at Jetson speed** | **77.1 %** | **46.3** | | | | | | 0 | 4.0 |
 
 **Dahisar + Airbus Pleiades Neo** (500 frames, 100-351 m, Set A + B; the 6.6 x 4.1 km image leaves most of the 5 km
 search disc off the map, so compare versions with each other, not with Pokhran):

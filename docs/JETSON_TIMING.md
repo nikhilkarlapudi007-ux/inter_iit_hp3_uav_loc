@@ -4,7 +4,7 @@
 Our stress test says: if the Jetson is ~6x slower than the H100 we lose ~3 %, if ~12x slower ~18 %. This run tells us
 which, and where the time goes. It runs **without the time limit**, so we see the real time each frame needs.
 
-**Version:** branch `nikhil`, config `configs/pipeline_config_v7_6.yaml` (v7.6, our current model; `..._v7_6_candidate.yaml` has the same settings).
+**Version:** branch `nikhil`, config `configs/pipeline_config_v7_7.yaml` (v7.7, our current model).
 
 ## What you need
 

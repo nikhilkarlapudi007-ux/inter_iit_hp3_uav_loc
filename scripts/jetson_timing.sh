@@ -9,7 +9,7 @@ set -uo pipefail
 MAP=${1:?map folder (mosaic_1m.tif, mosaic_0.5m.tif, caches, indices)}
 IMG=${2:?images folder (png + metadata.csv)}
 EVERY=${3:-10}
-CFG=${4:-configs/pipeline_config_v7_6.yaml}
+CFG=${4:-configs/pipeline_config_v7_7.yaml}
 cd "$(dirname "$0")/.."
 TL=""; [ "${TIME_LIMIT:-0}" = 1 ] && TL="--time-limit"
 OUT=jetson_timing_$(date +%m%d_%H%M)${TL:+_limit}; mkdir -p "$OUT"
