@@ -12,7 +12,18 @@ These are the only files of the midterm submission that are not part of the repo
 | `Dockerfile`, `requirements.txt`, `gpu_check.py`, `.dockerignore` | Team image `FROM uav-geoloc-base:jp6-arm64`, with pinned arm64 Python 3.10 wheels. |
 | `midterm_freeze.json` | Record of the midterm freeze. Freeze value `6f62de7df8314f39b1a52ef7e467833e049df7ea56bf95092366d855d07eb6dd` = sha256 of this file. |
 
-## Rebuilding a team folder (for example for the final)
+## Building the team folder for v7.x (29 Nov 2026)
+
+```
+bash deploy/build_team_folder.sh configs/pipeline_config_v7_3.yaml <out>/team
+python3 scripts/serve_test.py --team <out>/team --preprocess <map artefacts> --images <dev images> \
+    --metadata <dev metadata.csv> --priors-from <a bench.csv> --out <out>/serve      # serve protocol, kit score.py
+```
+
+`runtime_config.py` maps every `weights/` path to `/data/models` and every map path to `/data/preprocess`, and forces
+the 30 s plan (`online.time_limit: true`). The section below is the midterm recipe, kept for the record.
+
+## Rebuilding a team folder (midterm recipe)
 
 ```
 team/
