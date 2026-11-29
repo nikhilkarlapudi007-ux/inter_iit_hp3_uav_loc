@@ -128,6 +128,7 @@ class SatWarp:
         # as received and inverted; the main pass uses the inverted frame when its best geometry-OK fit has
         # >= min_inliers and >= ratio x the as-received one. Variants' ``invert`` is then relative to that choice.
         # Night proxy probe: inverted frames give 421 vs 354 accepted (0 fooled). None = off (v7.6).
+        # ``min_time_s``: skip the check when less of the pass's budget is left (slow hardware).
         self.polarity_check = dict(polarity_check) if polarity_check else None
         self._main_invert = False
         self.src_px_per_px = float(src_px_per_px)
@@ -328,7 +329,9 @@ class SatWarp:
         pre: Dict[int, Dict[str, Any]] = {}       # fits already computed by the polarity check (chosen polarity)
         pol: Dict[str, Any] = {}
         pc = self.polarity_check
-        if pc and candidates:
+        # round 16: the check runs only with >= min_time_s of this pass's budget left (a 6x slow clock lost 153
+        # points to it: the extra query + verifies pushed frames past the deadline). Missing = always run.
+        if pc and candidates and deadline - time.perf_counter() >= float(pc.get("min_time_s", 0.0)):
             qi = self.prepare_query(raw, cam, gamma_deg, invert=True)
             if qi is not None:
                 k = min(int(pc.get("top", 3)), len(candidates))
