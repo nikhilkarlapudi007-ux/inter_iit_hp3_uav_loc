@@ -8,7 +8,7 @@ set -uo pipefail
 MAP=${1:?map folder (mosaic_1m.tif, mosaic_0.5m.tif, caches, indices)}
 IMG=${2:?images folder (png + metadata.csv)}
 EVERY=${3:-10}
-CFG=${4:-configs/pipeline_config_v7_6_candidate.yaml}
+CFG=${4:-configs/pipeline_config_v7_6.yaml}
 cd "$(dirname "$0")/.."
 OUT=jetson_timing_$(date +%m%d_%H%M); mkdir -p "$OUT"
 { echo "date: $(date)"; echo "commit: $(git rev-parse --short HEAD 2>/dev/null)"; echo "config: $CFG"; echo "every: $EVERY"

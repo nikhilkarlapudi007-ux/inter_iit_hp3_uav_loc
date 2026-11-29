@@ -8,6 +8,7 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 | Date | Finding / update |
 |---|---|
+| 29 Nov | **v7.6 adopted** (`configs/pipeline_config_v7_6.yaml`) = v7.5 + the lcn thermal variant first in the second look. Pokhran Set A + B: **3857 / 5000 (77.1 %)**, 0 wrong (v7.5 3823): +15 / +19, only 6 frames changed, all recovered at 1859-2017 m (>= 2000 m band 28.1 -> 35.6 %), none lost. 6x slow clock: 1852 + 1871 (v7.5 1807 + 1871), 0 frames > 30 s. |
 | 29 Nov | **Night proxy, v7.5** (Pokhran, inverted thermal, Set A + B): **3525 / 5000 (70.5 %)** vs v7.1 3561, 0 wrong (Set A 1753 vs 1784, Set B 1772 vs 1777). The gap is mostly the v2 safety rule (2 right satwarp + v2 answers at ~2000 m); kept for its terrain safety. Night costs v7.5 about 6 points of score vs day (3823). |
 | 29 Nov | **Round 13, high-altitude frames.** The 39 frames >= 1000 m that v7.5 misses (390 lost points) are wide-range thermal frames (range 1492 vs 723 counts, sharpness 172 vs 284; 0 inliers at the truth). The kit's 16 -> 8 bit step stretches p1..p99 into 256 levels before CLAHE, so their soft detail is lost first. Probe (`thermal_prep` clahe16 = CLAHE on 16 bit, lcn = local contrast normalisation in float; all 191 frames >= 1000 m + 40 lower): as a *replacement* no gain (lcn +13 / -9 frames, clahe16 +7 / -6); as a *second look*, lcn is accepted at the truth on **8 of the 45 frames v7.5 leaves unanswered** (current input: 1), **fooled 0**; below 1000 m unchanged. -> v7.6 candidate: lcn as the first second-look variant (+1 s). Set A normal + 6x clock running. |
 | 29 Nov | **Container test passed (v7.5)**, Pokhran Set B: **1915 = the benchmark's 1915**, 0 wrong, READY after 25 s, mean 3.7 s, max 20.4 s, 0 frames > 30 s (H100). Night proxy (inverted thermal) Set A: v7.5 **1753** vs v7.1 1784, 0 wrong; 26 of the 31 changed frames are 1 / 2 sigma flips both ways; the real cost is the v2 safety rule dropping 2 right satwarp + v2 answers at ~2000 m (5 and 9 inliers, -16). Kept: the wrong answers it blocks cost 20 each. Set B pending. |
@@ -57,7 +58,8 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 | v7.1 (+ windows) | 3813 | 76.3 % | 45.8 | 85.9 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.2 |
 | v7.2 (+ blur by shrink factor) | 3804 | 76.1 % | 45.6 | 85.1 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.0 |
 | v7.3 (+ v2 alone < 200 m) | 3804 | 76.1 % | 45.6 | 85.1 | 83.5 | 70.5 | 26.9 | 445 | 0 | 3.0 |
-| **v7.5 (+ multi-scale coarse, v2 safety)** | **3823** | **76.5 %** | **45.9** | 85.0 | 85.0 | 69.6 | 28.1 | 446 | 0 | 3.7 |
+| v7.5 (+ multi-scale coarse, v2 safety) | 3823 | 76.5 % | 45.9 | 85.0 | 85.0 | 69.6 | 28.1 | 446 | 0 | 3.7 |
+| **v7.6 (+ lcn second look)** | **3857** | **77.1 %** | **46.3** | 85.0 | 85.0 | 70.2 | 35.6 | 452 | 0 | 3.6 |
 
 **Dahisar + Airbus Pleiades Neo** (500 frames, 100-351 m, Set A + B; the 6.6 x 4.1 km image leaves most of the 5 km
 search disc off the map, so compare versions with each other, not with Pokhran):
