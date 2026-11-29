@@ -41,6 +41,12 @@ class LocalizerConfig:
     coarse_max_res: float = 40.0
     coarse_yaw_offsets: Sequence[float] = (0.0,)
     coarse_alt_scales: Sequence[float] = (1.0,)
+    # v7.5 candidate (round 12): the extra coarse_alt_scales only with the nominal yaw (yaw x scale grid -> a cross:
+    # 3 yaw + 2 extra scales = 5 templates below 200 m instead of 9). False = full grid (round 11).
+    coarse_scales_yaw0_only: bool = False
+    # v7.5 candidate: v2's tier-2 refinement stops this long after the verification budget (time_budget_s) ran out,
+    # after refining at least one peak. None = no check (v7.3: the refinement overran the frame deadline on slow clocks).
+    refine_grace_s: Optional[float] = None
     n_coarse_peaks: int = 60
     n_coarse_peaks_low: int = 0            # > 0: deeper peak list when the footprint is < low_footprint_m
     low_footprint_m: float = 600.0
@@ -101,10 +107,13 @@ class DenseLocalizer:
         self.confidence_fn = confidence_fn or default_confidence
 
     # ------------------------------------------------------------------
-    def _templates(self, img, cam, res, gamma, yaw_offsets, alt_scales, n_orient, desc: str = "cfog"):
+    def _templates(self, img, cam, res, gamma, yaw_offsets, alt_scales, n_orient, desc: str = "cfog",
+                   scales_on_yaw0_only: bool = False):
         out = []
         for yo in yaw_offsets:
             for asc in alt_scales:
+                if scales_on_yaw0_only and float(yo) != 0.0 and float(asc) != 1.0:
+                    continue
                 ortho, mask, nadir = orthorectify(img, cam, res, yaw_offset_deg=yo, alt_scale=asc,
                                                   rot_extra_deg=gamma,
                                                   max_extent_m=8.0 * max(cam.alt, 100.0))
@@ -262,7 +271,8 @@ class DenseLocalizer:
             yaw_offs = cfg.coarse_yaw_offsets_low
         t_t = time.perf_counter()
         temps = self._templates(img, cam, cres, gamma, yaw_offs, cfg.coarse_alt_scales,
-                                cfg.coarse_n_orient, cfg.coarse_descriptor)
+                                cfg.coarse_n_orient, cfg.coarse_descriptor,
+                                scales_on_yaw0_only=bool(cfg.coarse_scales_yaw0_only))
         t_t = time.perf_counter() - t_t
         coarse, cinfo = self._search(temps, cres, x0, y0, radius, n_peaks, cfg.coarse_n_orient,
                                      cfg.coarse_descriptor)
@@ -303,6 +313,10 @@ class DenseLocalizer:
                                      cfg.n_orient)
         fines = []
         for v in verified[: cfg.n_refine]:
+            if (cfg.refine_grace_s is not None and fines
+                    and time.perf_counter() - t0 > cfg.time_budget_s + float(cfg.refine_grace_s)):
+                diag["refine_cut"] = True
+                break
             fp, _ = self._search(fine_temps, fres, v["x"], v["y"], cfg.refine_search_m, 1, cfg.n_orient)
             if fp:
                 b = dict(fp[0])
