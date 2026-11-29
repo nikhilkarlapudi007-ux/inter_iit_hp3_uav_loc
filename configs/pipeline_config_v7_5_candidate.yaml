@@ -3,6 +3,7 @@
 #   (coarse_alt_scales [0.87, 1.0, 1.15], coarse_scales_yaw0_only) + v2 refinement time check (refine_grace_s 1.0).
 #   Round 11 (full yaw x scale grid): +35 normal, +336 / +290 with the altitude 15 % off, but 2x coarse time
 #   (-407 on a 6x slow clock). This version aims at the same robustness for about half the extra time.
+#   + v2_min_sw_inliers 12: every wrong answer under altitude errors rested on v2 with 5-11 satwarp inliers.
 # =============================================================================
 # v7.3 (29 Nov 2026) = v7.2 + v2 alone only below 200 m (v2_alone_max_alt_m 370 -> 200).
 #   Every wrong v2-alone answer so far is at 350 m (2 of 15 v2-alone answers on Dahisar); all 13 right ones are at
@@ -111,6 +112,7 @@ online:
     v2_end_margin_s: 1.5                    # v6 (Set A run 1 with 0.5: 7 frames at 25.2-25.9 s, v2 runs ~1.4 s past its loop)
     v2_min_time_s: 2.5                      # v6 (v5b 1.5): the rescue / variant pass stops 2.5 s before the deadline
     contradiction_min_inliers: 15           # satwarp fit elsewhere with >= 15 inliers vetoes v2 alone
+    v2_min_sw_inliers: 12                   # v7.5 cand.: answers resting on v2 need a satwarp fit with >= 12 inliers (terrain safety)
     lightglue_depth_confidence: -1          # v5: LightGlue early exit off (v4: library default 0.95)
     lg_tile_source: "verifier_order"        # v5: LightGlue tiles from the satwarp candidate order (v4: nominal)
     satwarp:

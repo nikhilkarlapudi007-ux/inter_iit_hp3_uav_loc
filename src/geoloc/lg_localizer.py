@@ -427,6 +427,15 @@ class LGLocalizer:
                         break
                 if final is not None:
                     break
+        # v7.5 candidate (round 12): any answer that rests on v2 (v2 alone or an agreement with v2) needs the
+        # render-and-match verifier's best fit to have >= hybrid.v2_min_sw_inliers inliers. Under altitude errors
+        # (terrain) v2's gate is fooled; every such wrong answer had 5-11 inliers (missing key = no check).
+        kmin = hy.get("v2_min_sw_inliers")
+        if final is not None and kmin is not None and "v2" in str(final["name"]).split("+"):
+            swf = branches.get("satwarp", {}).get("feats") or {}
+            if "sw_inliers" in swf and float(swf["sw_inliers"]) < float(kmin):
+                diag["v2_weak_demoted"] = True
+                final = None
         lg = branches.get("lg", {})
         if "t_mind" in coarse:
             diag["t_mind"] = coarse["t_mind"]
