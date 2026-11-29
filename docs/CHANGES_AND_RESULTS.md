@@ -1,7 +1,7 @@
 # Changes, results and findings (branch `nikhil`)
 
 Running log, newest first in section 1. Every change: what, why, the evidence, the result. Pipeline
-description: [PIPELINE_v7.md](PIPELINE_v7.md). Detailed analysis of each round: [POKHRAN_ANALYSIS.md](POKHRAN_ANALYSIS.md).
+description: **[PIPELINE_v7_7.md](PIPELINE_v7_7.md) (current, v7.7: full pipeline, every change since 29 Nov, all results)**; v7.1: [PIPELINE_v7.md](PIPELINE_v7.md). Detailed analysis of each round: [POKHRAN_ANALYSIS.md](POKHRAN_ANALYSIS.md).
 Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 ## 1. Findings log

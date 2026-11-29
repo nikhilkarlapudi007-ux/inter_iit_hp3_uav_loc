@@ -1,5 +1,7 @@
 # The pipeline (v7.1), explained from scratch
 
+> Superseded by **[PIPELINE_v7_7.md](PIPELINE_v7_7.md)** (current model v7.7, 29 Nov 2026).
+
 Team document, 28 Nov 2026, branch `nikhil`. Config: `configs/pipeline_config_v7_1.yaml`.
 What changed since v6b, why, and every result: [CHANGES_AND_RESULTS.md](CHANGES_AND_RESULTS.md).
 The v6b explainer this builds on: [CURRENT_PIPELINE.md](CURRENT_PIPELINE.md).
