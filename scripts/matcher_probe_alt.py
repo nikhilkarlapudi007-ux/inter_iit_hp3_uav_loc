@@ -53,6 +53,9 @@ VARIANTS = {
     "roma_blur1": dict(dense="minima_roma", render_blur_px=1.0),
     # round 7: 1 px blur scaled by the satellite shrink factor (0 when the render is enlarged, full at >= 2x)
     "blur1_ramp": dict(render_blur_px=1.0, render_blur_ramp=(1.0, 2.0)),
+    # round 13: local contrast before the 8-bit quantisation (src/geoloc/satwarp.thermal_local_contrast)
+    "clahe16_blur1": dict(thermal_prep="clahe16", render_blur_px=1.0),
+    "lcn_blur1": dict(thermal_prep="lcn", render_blur_px=1.0),
 }
 BASE_ATTRS = dict(render_blur_px=0.0, src_px_per_px=2.0, thermal_prep="kit", render_blur_ramp=None)
 

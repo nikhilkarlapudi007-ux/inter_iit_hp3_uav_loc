@@ -51,6 +51,27 @@ def _apply(H: np.ndarray, p: np.ndarray) -> np.ndarray:
     return q[:, :2] / q[:, 2:3]
 
 
+def thermal_local_contrast(raw: np.ndarray, mode: str) -> np.ndarray:
+    """Round 13 experiment: 16-bit thermal -> 8 bit with the local contrast step *before* the 8-bit quantisation.
+    The kit path stretches p1..p99 into 256 levels first; on wide-range frames (hot spots, th_range ~1500 counts) that
+    leaves ~6 counts per level and the soft scene detail of high-altitude frames is lost before CLAHE sees it.
+      clahe16: clip to p0.5..p99.5, spread over 16 bit, CLAHE on the 16-bit image (clip 2.8, 8x8), then 8 bit + bilateral
+      lcn:     local contrast normalisation in float, (f - mean_30) / std_30, clipped to +-3 sigma, then 8 bit + bilateral
+    Per image, no constants fitted to a dataset beyond the kit's own CLAHE / bilateral settings."""
+    f = raw.astype(np.float32)
+    if mode == "clahe16":
+        lo, hi = np.percentile(f, (0.5, 99.5))
+        u16 = (np.clip((f - lo) / max(float(hi - lo), 1e-5), 0.0, 1.0) * 65535.0).astype(np.uint16)
+        u16 = cv2.createCLAHE(clipLimit=2.8, tileGridSize=(8, 8)).apply(u16)
+        u8 = (u16 // 257).astype(np.uint8)
+    else:
+        m = cv2.GaussianBlur(f, (0, 0), 30.0)
+        d = f - m
+        s = np.sqrt(np.maximum(cv2.GaussianBlur(d * d, (0, 0), 30.0), 1e-6))
+        u8 = ((np.clip(d / s, -3.0, 3.0) + 3.0) / 6.0 * 255.0).astype(np.uint8)
+    return cv2.bilateralFilter(u8, d=5, sigmaColor=25, sigmaSpace=25)
+
+
 def pyramid_factor(gsd: float, res: float, src_px_per_thermal_px: float = 2.0) -> int:
     """Power-of-two decimation of the satellite mosaic (native ``res`` m/px) for a frame with ground
     sample distance ``gsd``: the coarsest level that still gives ``src_px_per_thermal_px`` source
@@ -141,10 +162,13 @@ class SatWarp:
         from fine_engine import normalize_thermal_16bit
         if invert:
             raw = (int(raw.max()) + int(raw.min()) - raw.astype(np.int64)).astype(raw.dtype)
-        if getattr(self, "thermal_prep", "kit") == "plain":     # experiment: percentile stretch only (no bilateral / CLAHE)
+        prep = getattr(self, "thermal_prep", "kit")
+        if prep == "plain":     # experiment: percentile stretch only (no bilateral / CLAHE)
             f32 = raw.astype(np.float32)
             p1, p99 = np.percentile(f32, (1.0, 99.0))
             u8 = (np.clip((f32 - p1) / max(float(p99 - p1), 1e-5), 0.0, 1.0) * 255.0).astype(np.uint8)
+        elif prep in ("clahe16", "lcn"):
+            u8 = thermal_local_contrast(raw, prep)
         else:
             u8 = normalize_thermal_16bit(raw)
         und = cv2.undistort(u8, cam.K, cam.dist) if np.any(cam.dist) else u8
