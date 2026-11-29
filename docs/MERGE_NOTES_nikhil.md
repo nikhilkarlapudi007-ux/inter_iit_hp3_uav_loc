@@ -68,9 +68,9 @@ Jetson speed. Changes that only helped on an H100 were rejected (e.g. the polari
 
 ## 5. Things to decide in the merged pipeline
 
-- **LightGlue tile branch**: never answers on Pokhran (0 of 452 answers) and costs ~1.7 s per frame below 300 m on the
-  H100 (~8 s on the Jetson); it answered often on the old Airbus Dahisar data. Keep or drop after checking on the
-  CartoSat Dahisar dev set.
+- **LightGlue tile branch**: never answers on Pokhran (0 of 452 answers) but costs ~0 s at Jetson speed (skipped once
+  satwarp accepts); it answered often on the old Airbus Dahisar data. No reason to drop it.
+- **What to try next**: the ranked list with analysis is in [FINAL_IMPROVEMENT_PLAN.md](FINAL_IMPROVEMENT_PLAN.md).
 - **`time_limit` default**: `false` on `nikhil` for experiments; the container forces `true`. For a merged `main`,
   `true` as the default may be safer.
 - **Calibration file** (`weights/camera_calibration.json`): fitted on the first dataset, wrong for Pokhran's camera;

@@ -110,9 +110,9 @@ cross-modal matching); fit a similarity (shift, scale, rotation) with RANSAC in 
 ### 2.5 LightGlue tile branch
 The kit's tile matcher on 800 m map tiles with its own gate (>= 9 inliers + a logistic review). On Pokhran it
 never answers (0 of 452 answers in v7.6); above about 700 m its ground image would exceed 4 Mpx and a size guard
-stops it at once ("BEV exceeds 4M pixels" in the logs - harmless, also on the H100). It costs ~1.7 s per frame
-below 300 m on the H100 (~8 s on the Jetson): a candidate for removal once a second final-type dataset can confirm
-it is useless there too.
+stops it at once ("BEV exceeds 4M pixels" in the logs - harmless, also on the H100). At Jetson speed it costs ~0 s (satwarp
+accepts first and the branch is skipped; [FINAL_IMPROVEMENT_PLAN.md](FINAL_IMPROVEMENT_PLAN.md) 1.3), so removing it
+would not save time.
 
 ### 2.6 satwarp rescue (second look; v7.6 + v7.7)
 Only when nothing was accepted: (1) the 3 strongest fits re-checked at 4 m shifts; (2) the first 5 candidates
@@ -342,7 +342,7 @@ At night the matcher-failure loss is ~170 points larger (same soft frames, more 
 |---|---|
 | Jetson run with the 30 s plan on (`TIME_LIMIT=1`, v7.7) | team (the emulator predicts 3804 by day) |
 | Docker arm64 image + official harness on the Jetson / x86 twin | team; the main remaining submission risk |
-| Second final-type dataset (new Dahisar, CartoSat) | upload pending; also decides whether the LightGlue tile branch can be dropped (~8 s per low frame on the Jetson) |
+| Second final-type dataset (new Dahisar, CartoSat) | upload pending |
 | Held-out priors | **done: seed 23 = 3832 / 5000 (76.6 %), 0 wrong** (seed 7: 3857) |
 | 100 x 100 km map preparation (~6.5 h on the HPC, ~65 GB) | to time once before the release |
 | 2000-3000 m (Pokhran stops at 2017 m), real night, hilly terrain | covered by stress tests only |

@@ -8,6 +8,7 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 | Date | Finding / update |
 |---|---|
+| 30 Nov | **Final analysis and improvement plan for the team merge**: [FINAL_IMPROVEMENT_PLAN.md](FINAL_IMPROVEMENT_PLAN.md) - losses by cause x altitude x condition, Jetson-speed time per stage (low frames: coarse search 14 of 18.7 s; high frames: satwarp 11-15 s), decision rules already at the right place (looser rules gain <= 2 right per wrong), v2 above 1000 m worth ~48 points for ~5 s, LightGlue branch ~0 s on the Jetson (earlier '~8 s' note corrected), ranked list of 10 next steps. |
 | 30 Nov | **v7.7 held-out priors (seed 23)**: Set A 1874, Set B 1958 = **3832 / 5000 (76.6 %)**, 0 wrong (seed 7: 3857). v7.7 frozen on `nikhil` before the team merge: [PIPELINE_v7_7.md](PIPELINE_v7_7.md), [TEAM_RESULT_v7_7.md](TEAM_RESULT_v7_7.md), [MERGE_NOTES_nikhil.md](MERGE_NOTES_nikhil.md). |
 | 29 Nov | **v7.7 container test passed** (team folder through the serve protocol, kit score.py, Pokhran Set B, H100): **1934**, 0 wrong (= v7.6 on Set B by day), READY 26 s, mean 3.9 s, max 22.4 s, 0 frames > 30 s. |
 | 29 Nov | **v7.7 adopted** (`configs/pipeline_config_v7_7.yaml`, = v7.7b): v7.6 + per-image polarity check (top 2 candidates both ways, only with >= 8 s left). At Jetson Nano speed (clock x4.5, 30 s plan): day Set A **1891** (v7.6 1875), Set B **1913**; night Set A **1686** (v7.6 **1611**, +75); 0 wrong; the only frame > 30 s in each run is its first (warm-up). Day at Jetson speed: 3804 / 5000 (76.1 %) vs 3857 on the H100. |
