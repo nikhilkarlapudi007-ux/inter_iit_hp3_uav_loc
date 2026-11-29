@@ -15,6 +15,8 @@
 source "$HOME/nikhil_hp3/code/slurm/workers/_common.sh"
 RUN_ID=${1:?run id}; MAP=${2:?map}; IMAGES=${3:?images}; META=${4:?metadata}; PRI=${5:?priors bench.csv}; shift 5
 CONFIG=${CONFIG:?CONFIG=configs/... required}
+case "$PRI" in /*) ;; *) PRI=$HP3/$PRI;; esac        # relative to ~/nikhil_hp3 (the job runs in code/)
+[ -f "$PRI" ] || { echo "ERROR: priors file $PRI missing"; exit 3; }
 OUT=$HP3/runs/$RUN_ID
 [ -e "$OUT" ] && { echo "ERROR: $OUT exists - use a new RUN_ID"; exit 3; }
 mkdir -p "$OUT"
