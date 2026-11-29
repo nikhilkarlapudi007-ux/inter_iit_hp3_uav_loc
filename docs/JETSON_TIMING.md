@@ -10,8 +10,8 @@ which, and where the time goes. It runs **without the time limit**, so we see th
 
 1. The code: `git clone -b nikhil https://github.com/YasirZak/InterIIT-15-Ideaforge && cd InterIIT-15-Ideaforge`
    (or `git pull` on branch `nikhil`). Model weights come with git, except one file:
-2. `weights/swin_tiny_patch4_window7_224.safetensors` (114 MB, not in git): copy it from Nikhil into `weights/`.
-3. The Pokhran map artefacts (20 GB) and the Pokhran images + `metadata.csv` (from Nikhil, on a USB drive):
+2. `weights/swin_tiny_patch4_window7_224.safetensors` (114 MB, not in git): Nikhil sends the copy command (team server, `code/weights/`).
+3. The Pokhran map artefacts (20 GB) and the Pokhran images + `metadata.csv` onto the SSD (Nikhil sends the copy commands):
    - map: everything in the HPC folder `~/nikhil_hp3/maps/pokhran/`
    - images: the HPC folder `~/provided_datasets/pokhran/images/`
 4. Python with the team environment (torch with CUDA, opencv, kornia, timm, rasterio, pyproj, pandas, pyyaml, scipy).
@@ -31,8 +31,9 @@ bash scripts/jetson_timing.sh <map folder> <images folder>
 
 ## Send back
 
-The folder `jetson_timing_<date>/`: `summary.txt` (time per altitude band, frames over 30 s, peak RAM),
-`nolimit.csv` (per-frame stage times), `nolimit.log`, `tegrastats.log`, `run_info.txt`.
+Copy the whole folder `jetson_timing_<date>/` to the team server folder Nikhil gives you (`jetson_results/`), so it can
+be analysed directly. It holds `summary.txt` (time per altitude band, frames over 30 s, peak RAM), `nolimit.csv`
+(per-frame stage times), `nolimit.log`, `tegrastats.log`, `run_info.txt` (device, power mode, commit).
 
-Also say which device (Orin Nano 8 GB / Orin NX 16 GB) and power mode you used. An Orin Nano is slower than the
-final Orin NX, so its times are an upper bound.
+Also say which device (Orin Nano 8 GB / Orin NX 16 GB) and power mode. An Orin Nano is slower and has half the memory
+of the final Orin NX, so its times are an upper bound; if it runs out of memory, send the log anyway - that is useful too.
