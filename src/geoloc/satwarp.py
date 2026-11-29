@@ -88,7 +88,7 @@ class SatWarp:
                  min_matches: int = 6, early_stop: Optional[Dict[str, Any]] = None,
                  max_keypoints: Optional[int] = None, dominant: Optional[Dict[str, Any]] = None,
                  pose_record: bool = False, render_blur_px: float = 0.0, src_px_per_px: float = 2.0,
-                 pose_variants=None, render_blur_ramp=None) -> None:
+                 pose_variants=None, render_blur_ramp=None, polarity_check=None) -> None:
         import rasterio
         self.ds = rasterio.open(mosaic_path)
         self.res = abs(self.ds.transform.a)
@@ -124,6 +124,12 @@ class SatWarp:
         # full at r >= hi, linear between. An enlarged render (low frame, r < 1) has no extra detail to
         # remove. None = constant blur (v7.1).
         self.render_blur_ramp = tuple(float(v) for v in render_blur_ramp) if render_blur_ramp else None
+        # v7.7 candidate (round 15): per-image polarity choice. The top ``top`` candidates are verified with the frame
+        # as received and inverted; the main pass uses the inverted frame when its best geometry-OK fit has
+        # >= min_inliers and >= ratio x the as-received one. Variants' ``invert`` is then relative to that choice.
+        # Night proxy probe: inverted frames give 421 vs 354 accepted (0 fooled). None = off (v7.6).
+        self.polarity_check = dict(polarity_check) if polarity_check else None
+        self._main_invert = False
         self.src_px_per_px = float(src_px_per_px)
         self._pose_ctx = None
 
@@ -315,16 +321,38 @@ class SatWarp:
         max(3 sigma, 25 m) averaged, rival = best inlier count farther away."""
         t0 = time.perf_counter()
         self._last = (None, [])       # a rescue must never see the previous frame's query
+        self._main_invert = False
         q = self.prepare_query(raw, cam, gamma_deg)
         if q is None:
             return dict(ok=False, reason="warp_failed", n_verified=0, t=time.perf_counter() - t0)
+        pre: Dict[int, Dict[str, Any]] = {}       # fits already computed by the polarity check (chosen polarity)
+        pol: Dict[str, Any] = {}
+        pc = self.polarity_check
+        if pc and candidates:
+            qi = self.prepare_query(raw, cam, gamma_deg, invert=True)
+            if qi is not None:
+                k = min(int(pc.get("top", 3)), len(candidates))
+                fa, fb = [], []
+                for i in range(k):
+                    if time.perf_counter() > deadline:
+                        break
+                    c = candidates[i]
+                    fa.append(self.verify(q, c["x"], c["y"])); fb.append(self.verify(qi, c["x"], c["y"]))
+                best = lambda fs: max([f["inliers"] for f in fs if f["geom_ok"]], default=0)
+                ia, ib = best(fa), best(fb)
+                inv = ib >= float(pc.get("min_inliers", 15)) and ib >= float(pc.get("ratio", 1.5)) * max(ia, 1)
+                pol = dict(pol_inliers=float(ia), pol_inliers_inv=float(ib), pol_inv=float(inv))
+                if inv:
+                    q, self._main_invert = qi, True
+                for i, f in enumerate(fb if inv else fa):
+                    pre[i] = f
         fits: List[Dict[str, Any]] = []
         es = self.early_stop
         stopped_early = False
         for i, c in enumerate(candidates):
             if time.perf_counter() > deadline:
                 break
-            v = self.verify(q, c["x"], c["y"])
+            v = pre[i] if i in pre else self.verify(q, c["x"], c["y"])
             v.update(rank=i, source=c.get("source", "dense"))
             fits.append(v)
             if es and len(fits) >= int(es.get("n_min", 20)):
@@ -334,7 +362,7 @@ class SatWarp:
                     stopped_early = True
                     break
         out: Dict[str, Any] = dict(ok=False, n_verified=len(fits), n_kp=q["n_kp"], t=time.perf_counter() - t0,
-                                   early_stop=stopped_early,
+                                   early_stop=stopped_early, **pol,
                                    # per-candidate record (rank, inliers, geometry ok, x, y, matches) for
                                    # offline studies of list depth and early stopping
                                    fits=[(f["rank"], f["inliers"], bool(f["geom_ok"]), round(f["x"], 1),
@@ -410,7 +438,8 @@ class SatWarp:
                     # v7 round 4: render blur / satellite pyramid level per variant (missing = the main pass's)
                     self.render_blur_px = float(spec.get("blur", bl0))
                     self.src_px_per_px = float(spec.get("src", sr0))
-                    qv = self.prepare_query(raw, cam, gamma_deg, invert=bool(spec.get("invert", False)))
+                    qv = self.prepare_query(raw, cam, gamma_deg,
+                                            invert=bool(spec.get("invert", False)) != bool(self._main_invert))
                     if qv is None:
                         continue
                     tag = str(spec.get("tag", "var"))

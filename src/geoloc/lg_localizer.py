@@ -167,6 +167,7 @@ class LGLocalizer:
                                    ([s["pose_answer"]] if s.get("pose_answer") else None),
                                    render_blur_px=float(s.get("render_blur_px") or 0.0),
                                    render_blur_ramp=s.get("render_blur_ramp"),   # v7.2 candidate
+                                   polarity_check=s.get("polarity_check"),       # v7.7 candidate
                                    src_px_per_px=float(s.get("src_px_per_px") or 2.0))
             self.sw_gate, self.sw_threshold = _load_gate(s.get("confidence_model"))
             # v5: LightGlue adaptive early exit (library default depth_confidence 0.95; -1 = off).  The
@@ -786,6 +787,9 @@ class LGLocalizer:
              "sw_scale": float(r["scale"]), "sw_rot_signed": float(r["rot"]), "sw_pose_used": pose_used}
         for k, v in (r.get("pose") or {}).items():      # record-only pose variants (grid x / y, corrections)
             f[f"pose_{k}"] = float(v)
+        for k in ("pol_inliers", "pol_inliers_inv", "pol_inv"):     # v7.7 candidate: polarity check record
+            if k in r:
+                f[f"sw_{k}"] = float(r[k])
         if rescued is not None:     # the decision before the rescue pass, for offline on/off comparisons
             f.update(sw_rescue_ran=1.0, sw_rescue_n=float(rescued.get("n_extra", 0)),
                      sw_rescue_t=float(rescued.get("t", 0.0)), sw_rescue_nvar=float(rescued.get("n_variant", 0)),
