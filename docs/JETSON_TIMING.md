@@ -29,6 +29,17 @@ bash scripts/jetson_timing.sh <map folder> <images folder>
 - With Docker, mount the repo and the drive and run the same line inside the container; `tegrastats` then has to run
   on the host: `tegrastats --interval 1000 --logfile tegra.log` in a second terminal.
 
+## Second run: with the 30 s plan on
+
+The first run (no limit) shows the real time per frame. The second shows what the submission does on the Jetson
+(every stage stops in time, frames should stay under 30 s):
+
+```
+TIME_LIMIT=1 bash scripts/jetson_timing.sh <map folder> <images folder>
+```
+
+Its folder ends in `_limit`. Send it back the same way.
+
 ## Send back
 
 Copy the whole folder `jetson_timing_<date>/` to the team server folder Nikhil gives you (`jetson_results/`), so it can

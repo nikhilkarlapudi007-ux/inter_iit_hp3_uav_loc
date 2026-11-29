@@ -4,14 +4,16 @@
 # frames over 30 s, peak RAM. Send back the whole output folder.
 #   bash scripts/jetson_timing.sh <pokhran map folder> <pokhran images folder> [every=10] [config]
 #   e.g. bash scripts/jetson_timing.sh /media/usb/pokhran_map /media/usb/pokhran/images
+#   TIME_LIMIT=1 bash scripts/jetson_timing.sh ...   -> with the 30 s plan on (what the submission does)
 set -uo pipefail
 MAP=${1:?map folder (mosaic_1m.tif, mosaic_0.5m.tif, caches, indices)}
 IMG=${2:?images folder (png + metadata.csv)}
 EVERY=${3:-10}
 CFG=${4:-configs/pipeline_config_v7_6.yaml}
 cd "$(dirname "$0")/.."
-OUT=jetson_timing_$(date +%m%d_%H%M); mkdir -p "$OUT"
-{ echo "date: $(date)"; echo "commit: $(git rev-parse --short HEAD 2>/dev/null)"; echo "config: $CFG"; echo "every: $EVERY"
+TL=""; [ "${TIME_LIMIT:-0}" = 1 ] && TL="--time-limit"
+OUT=jetson_timing_$(date +%m%d_%H%M)${TL:+_limit}; mkdir -p "$OUT"
+{ echo "date: $(date)"; echo "commit: $(git rev-parse --short HEAD 2>/dev/null)"; echo "config: $CFG"; echo "every: $EVERY"; echo "time limit: ${TL:-off}"
   echo "--- power mode"; nvpmodel -q 2>&1 || sudo -n nvpmodel -q 2>&1 || echo "(nvpmodel not available)"
   echo "--- device"; cat /proc/device-tree/model 2>/dev/null; echo; free -m; } > "$OUT/run_info.txt"
 [ -f weights/swin_tiny_patch4_window7_224.safetensors ] || [ -f weights/swin_tiny_patch4_window7_224.pth ] || \
@@ -19,7 +21,7 @@ OUT=jetson_timing_$(date +%m%d_%H%M); mkdir -p "$OUT"
 TPID=""
 if command -v tegrastats >/dev/null; then tegrastats --interval 1000 --logfile "$OUT/tegrastats.log" & TPID=$!; fi
 python3 scripts/dev_benchmark.py --config "$CFG" --reference-dir "$MAP" --images-dir "$IMG" --metadata "$IMG/metadata.csv" \
-    --start 0 --every "$EVERY" --out "$OUT/nolimit.csv" 2>&1 | tee "$OUT/nolimit.log"
+    --start 0 --every "$EVERY" $TL --out "$OUT/nolimit.csv" 2>&1 | tee "$OUT/nolimit.log"
 [ -n "$TPID" ] && kill "$TPID" 2>/dev/null
 python3 - "$OUT" <<'EOF' | tee "$OUT/summary.txt"
 import csv, re, sys, statistics as st
