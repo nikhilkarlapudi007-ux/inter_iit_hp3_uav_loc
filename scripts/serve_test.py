@@ -42,6 +42,17 @@ def main() -> int:
     rows = [r for r in csv.DictReader(open(a.metadata)) if r["filename"] in pri]
     if a.limit:
         rows = rows[: a.limit]
+    # resume: frames answered by an earlier (killed) run of this test are kept and not sent again
+    part = a.out / "results.partial.csv"
+    done = {}
+    if part.exists():
+        for x in csv.DictReader(open(part)):
+            done[x["filename"]] = x
+        print(f"resuming: {len(done)} frames already answered", flush=True)
+    pf = open(part, "a", newline="")
+    pw = csv.DictWriter(pf, fieldnames=["filename", "status", "lat", "lon", "confidence", "seconds", "reason"])
+    if not done:
+        pw.writeheader(); pf.flush()
     header = [c for c in rows[0].keys() if c not in ("lat_gtruth", "lon_gtruth")]
     env = dict(os.environ, GEOLOC_MODELS=str(a.team / "models"), GEOLOC_PREPROCESS=str(a.preprocess),
                GEOLOC_IMAGES=str(img_dir), GEOLOC_TMP=str(tmp), HOME=str(tmp))
@@ -65,6 +76,11 @@ def main() -> int:
     res_rows, timing = [], []
     fails = 0
     for i, r in enumerate(rows):
+        if r["filename"] in done:
+            x = done[r["filename"]]
+            res_rows.append({k: x[k] for k in ("filename", "status", "lat", "lon", "confidence")})
+            timing.append(dict(filename=x["filename"], seconds=float(x["seconds"]), reason=x["reason"]))
+            continue
         for f in img_dir.iterdir():
             f.unlink()
         shutil.copy2(a.images / r["filename"], img_dir / r["filename"])
@@ -92,6 +108,7 @@ def main() -> int:
             why = "late (> 30 s)"
         res_rows.append(dict(filename=r["filename"], status=status, lat=lat, lon=lon, confidence=conf))
         timing.append(dict(filename=r["filename"], seconds=round(dt, 3), reason=why))
+        pw.writerow(dict(res_rows[-1], seconds=round(dt, 3), reason=why)); pf.flush()
         print(f"[{i + 1}/{len(rows)}] {r['filename']} {status} {dt:.1f} s {why}", flush=True)
         if ans is None:
             fails += 1

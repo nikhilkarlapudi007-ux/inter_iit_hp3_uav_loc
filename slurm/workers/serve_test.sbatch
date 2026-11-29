@@ -18,9 +18,10 @@ CONFIG=${CONFIG:?CONFIG=configs/... required}
 case "$PRI" in /*) ;; *) PRI=$HP3/$PRI;; esac        # relative to ~/nikhil_hp3 (the job runs in code/)
 [ -f "$PRI" ] || { echo "ERROR: priors file $PRI missing"; exit 3; }
 OUT=$HP3/runs/$RUN_ID
-[ -e "$OUT" ] && { echo "ERROR: $OUT exists - use a new RUN_ID"; exit 3; }
+[ -f "$OUT/serve/results.csv" ] && { echo "ERROR: $OUT finished already - use a new RUN_ID"; exit 3; }
 mkdir -p "$OUT"
-bash deploy/build_team_folder.sh "$CONFIG" "$OUT/team"
+# resume after a kill: the team folder and the answered frames (serve/results.partial.csv) are kept
+[ -d "$OUT/team" ] || bash deploy/build_team_folder.sh "$CONFIG" "$OUT/team"
 python scripts/serve_test.py --team "$OUT/team" --preprocess "$HP3/maps/$MAP" --images "$IMAGES" --metadata "$META" \
-    --priors-from "$PRI" --out "$OUT/serve" "$@" 2>&1 | tee "$OUT/serve_test.log"
+    --priors-from "$PRI" --out "$OUT/serve" "$@" 2>&1 | tee -a "$OUT/serve_test.log"
 echo "SERVE TEST FINISHED: $OUT"
