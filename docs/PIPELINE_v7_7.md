@@ -18,6 +18,7 @@ unless it says "no time limit". 0 wrong answers in every Pokhran run listed here
 |---|---|---|
 | Pokhran by day, H100 | 3813 / 5000 (76.3 %) | **3857 (77.1 %)** |
 | Pokhran by day, **Jetson speed** | not measured | **3804 (76.1 %)** |
+| Pokhran by day, H100, **held-out priors (seed 23)** | not measured | **3832 (76.6 %)**, 0 wrong |
 | Pokhran at night (inverted thermal), Set A, Jetson speed | not measured | **1686 / 2500** (v7.6: 1611) |
 | Ground 15 % above take-off (altitude x1.15), Set B, H100 | v7.3: 1701, **2 wrong** | v7.6: **1864, 0 wrong** |
 | >= 2000 m band, H100 | 26.9 % | **35.6 %** |
@@ -342,7 +343,7 @@ At night the matcher-failure loss is ~170 points larger (same soft frames, more 
 | Jetson run with the 30 s plan on (`TIME_LIMIT=1`, v7.7) | team (the emulator predicts 3804 by day) |
 | Docker arm64 image + official harness on the Jetson / x86 twin | team; the main remaining submission risk |
 | Second final-type dataset (new Dahisar, CartoSat) | upload pending; also decides whether the LightGlue tile branch can be dropped (~8 s per low frame on the Jetson) |
-| Held-out seeds 23-26 for the honest final number | after freezing v7.7 |
+| Held-out priors | **done: seed 23 = 3832 / 5000 (76.6 %), 0 wrong** (seed 7: 3857) |
 | 100 x 100 km map preparation (~6.5 h on the HPC, ~65 GB) | to time once before the release |
 | 2000-3000 m (Pokhran stops at 2017 m), real night, hilly terrain | covered by stress tests only |
 

@@ -8,6 +8,7 @@ Team summary of v7: [TEAM_RESULT_v7.md](TEAM_RESULT_v7.md).
 
 | Date | Finding / update |
 |---|---|
+| 30 Nov | **v7.7 held-out priors (seed 23)**: Set A 1874, Set B 1958 = **3832 / 5000 (76.6 %)**, 0 wrong (seed 7: 3857). v7.7 frozen on `nikhil` before the team merge: [PIPELINE_v7_7.md](PIPELINE_v7_7.md), [TEAM_RESULT_v7_7.md](TEAM_RESULT_v7_7.md), [MERGE_NOTES_nikhil.md](MERGE_NOTES_nikhil.md). |
 | 29 Nov | **v7.7 container test passed** (team folder through the serve protocol, kit score.py, Pokhran Set B, H100): **1934**, 0 wrong (= v7.6 on Set B by day), READY 26 s, mean 3.9 s, max 22.4 s, 0 frames > 30 s. |
 | 29 Nov | **v7.7 adopted** (`configs/pipeline_config_v7_7.yaml`, = v7.7b): v7.6 + per-image polarity check (top 2 candidates both ways, only with >= 8 s left). At Jetson Nano speed (clock x4.5, 30 s plan): day Set A **1891** (v7.6 1875), Set B **1913**; night Set A **1686** (v7.6 **1611**, +75); 0 wrong; the only frame > 30 s in each run is its first (warm-up). Day at Jetson speed: 3804 / 5000 (76.1 %) vs 3857 on the H100. |
 | 29 Nov | **Jetson-speed score of the submission** (validated emulator: `--clock-scale 4.5`, 30 s plan on, Pokhran Set A): **v7.6 1875** (H100 1923, -2.5 %), **v7.7b 1891**, 0 wrong; only frame > 30 s is the first one (warm-up, 56 s; the container warms up before READY). Speed is no longer a major risk on the Nano, and the final NX is faster. v7.7b gains even by day at Jetson speed (+16) and at night (Set B +37) -> provisional v7.7; Set B day + night A at Jetson speed running. |
