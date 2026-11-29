@@ -4,7 +4,7 @@
 # (read from run_info.txt). Then rebuilds the comparison tables given as "name spec..." lines in an optional file.
 #   bash ~/nikhil_hp3/code/slurm/resume_killed.sh <run-id prefix, e.g. r9_1129_0026>     (DRY=1 in front: only list)
 set -euo pipefail
-cd "$HOME/nikhil_hp3"
+cd "$(readlink -f "$HOME/nikhil_hp3")"      # the real path: the login node can show a stale listing of the home path
 P=${1:?run-id prefix, e.g. r9_1129_0026}
 W=code/slurm/workers
 busy=$( (sacct -X -n -P -S now-7days --format=JobID,State,SubmitLine%1000 | awk -F'|' '$2=="RUNNING" || $2=="PENDING" || $2=="REQUEUED"' \
