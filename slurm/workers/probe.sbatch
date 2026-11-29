@@ -11,6 +11,9 @@
 #   cd ~/nikhil_hp3 && sbatch code/slurm/workers/probe.sbatch <RUN_ID> <MAP> <IMAGES_DIR> <METADATA_CSV> <baseline RUN_ID> [baseline RUN_ID ...] [-- probe options]
 source "$HOME/nikhil_hp3/code/slurm/workers/_common.sh"
 RUN_ID=${1:?run id}; MAP=${2:?map}; IMAGES=${3:?images dir}; META=${4:?metadata csv}; shift 4
+for v in IMAGES META; do case "${!v}" in /*) ;; *) printf -v "$v" '%s' "$HP3/${!v}";; esac; done   # relative to ~/nikhil_hp3
+[ -d "$IMAGES" ] || { echo "ERROR: images dir $IMAGES missing"; exit 3; }
+[ -f "$META" ] || { echo "ERROR: metadata $META missing"; exit 3; }
 CSVS=(); EXTRA=()
 while [ $# -gt 0 ]; do
   if [ "$1" = "--" ]; then shift; EXTRA=("$@"); break; fi
